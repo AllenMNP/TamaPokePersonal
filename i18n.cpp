@@ -88,7 +88,7 @@ static const char *const STRINGS[LANG_COUNT][STR_COUNT] = {
     "BATTLE", "ATK", "DEF", "SPD", "WGT", "TRAIN STRENGTH",
     "MEDALS %d/%d", "tap: back",
     "NAME:", "tap to go back",
-    "FOOD", "JOY", "ENE", "HYG",
+    "HNG", "JOY", "ENE", "HYG",
     "BEST %u",
     "PROGRESS", "Lv.%u", "%u min to Lv.%u", "EVOLUTION", "Final form",
     "Ready to evolve!", "3/4 needs >40 to evolve",
