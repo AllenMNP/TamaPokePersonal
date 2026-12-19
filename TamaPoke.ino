@@ -17,6 +17,10 @@
 #include "TouchDrvCSTXXX.hpp"
 #include "pin_config.h"
 #include "species.h"
+#include "oran_icon.h"
+#include "pokeball_icon.h"
+#include "sleep_icon.h"
+#include "bath_icon.h"
 #include "dex.h"
 #include "pet.h"
 #include "sdmon.h"
@@ -5785,13 +5789,32 @@ void drawBar(int x, int y, const char *label, uint8_t val) {
   if (fw > 0) gfx->fillRoundRect(bx + 2, y + 2, fw, bh - 4, 3, fill);
 }
 
+// Draw a native 48x48 icon; index 0 is transparent. Merge adjacent pixels
+// of the same color to reduce display calls.
+void drawButtonIcon48(const uint8_t (&pixels)[48][48], const uint16_t *palette, int x, int y) {
+  for (int row = 0; row < 48; row++) {
+    for (int col = 0; col < 48;) {
+      uint8_t index = pixels[row][col];
+      if (!index) { col++; continue; }
+      int start = col++;
+      while (col < 48 && pixels[row][col] == index) col++;
+      gfx->fillRect(x + start, y + row, col - start, 1, palette[index]);
+    }
+  }
+}
+
 void drawButtons() {
   for (int i = 0; i < 4; i++) {
     bool off = pet.sleeping && i != 2;  // durmiendo solo funciona LUZ
     int bx = buttons[i].cx - BTN_HALF, by = buttons[i].cy - BTN_HALF;
     if (!pet.sleeping) gfx->fillRoundRect(bx, by, 2 * BTN_HALF, 2 * BTN_HALF, 14, UI_WHITE);
     gfx->drawRoundRect(bx, by, 2 * BTN_HALF, 2 * BTN_HALF, 14, inkColor());
-    if (!off) drawMap(buttons[i].icon, 16, buttons[i].cx - 16, buttons[i].cy - 16, 2, false);
+    if (!off) {
+      if (i == 0) drawButtonIcon48(ORAN_PIXELS, ORAN_PALETTE, buttons[i].cx - 24, buttons[i].cy - 24);
+      else if (i == 1) drawButtonIcon48(POKEBALL_PIXELS, POKEBALL_PALETTE, buttons[i].cx - 24, buttons[i].cy - 24);
+      else if (i == 2) drawButtonIcon48(SLEEP_PIXELS, SLEEP_PALETTE, buttons[i].cx - 24, buttons[i].cy - 24);
+      else drawButtonIcon48(BATH_PIXELS, BATH_PALETTE, buttons[i].cx - 24, buttons[i].cy - 24);
+    }
   }
 }
 
