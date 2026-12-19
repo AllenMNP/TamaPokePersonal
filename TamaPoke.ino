@@ -21,6 +21,7 @@
 #include "pokeball_icon.h"
 #include "sleep_icon.h"
 #include "bath_icon.h"
+#include "food_menu_icons.h"
 #include "dex.h"
 #include "pet.h"
 #include "sdmon.h"
@@ -225,6 +226,8 @@ int flashIdxForDex(int16_t dex) {
 #define PET_CY 202  // centro vertical del sprite
 
 static const uint16_t INK_K = 0x18C4;  // spriteColor('k')
+
+void drawButtonIcon48(const uint8_t (&pixels)[48][48], const uint16_t *palette, int x, int y);
 
 void loadPowerSave() {
   Preferences p;
@@ -1844,10 +1847,10 @@ void render() {
     } else {
       gfx->fillRoundRect(101, 288, 264, 64, 14, UI_WHITE);
       gfx->drawRoundRect(101, 288, 264, 64, 14, inkColor());
-      drawMap(SPR_ICON_FOOD, 16, 110, 296, 3, false);
-      drawMap(SPR_ICON_BERRY_B, 16, 176, 296, 3, false);
-      drawMap(SPR_ICON_BERRY_G, 16, 242, 296, 3, false);
-      drawMap(SPR_ICON_CANDY, 16, 308, 296, 3, false);
+      drawButtonIcon48(ORAN_PIXELS, ORAN_PALETTE, 110, 296);
+      drawButtonIcon48(PECHA_PIXELS, PECHA_PALETTE, 176, 296);
+      drawButtonIcon48(CHERI_PIXELS, CHERI_PALETTE, 242, 296);
+      drawButtonIcon48(RARE_CANDY_PIXELS, RARE_CANDY_PALETTE, 308, 296);
     }
   }
 
