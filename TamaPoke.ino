@@ -90,6 +90,8 @@ uint8_t galleryRegion = 0;  // 0 all, 1 Kanto, 2 Johto, 3 Hoenn
 
 bool screenOff = false;       // pulsacion corta del boton PWR
 bool cardOpen = false;        // ficha del bicho (deslizar vertical)
+bool bottomPanelVisible = false;  // hidden on boot; swipe up from bottom to reveal
+uint32_t bottomPanelLastTouch = 0;  // touch-only inactivity timer (not ambient game events)
 bool kbOpen = false;          // teclado para renombrar al bicho
 char nameBuf[12] = "";
 uint8_t nameLen = 0;
@@ -535,6 +537,9 @@ void loop() {
   wasRunReady = runReady;
 
   handleTouch();
+  if (bottomPanelVisible && !wasPressed && millis() - bottomPanelLastTouch >= 10000UL) {
+    bottomPanelVisible = false;
+  }
   handleSerial();
   ensureMon();
   setPowerCacheInterval(powerSave ? 10000UL : 2000UL);
@@ -980,6 +985,7 @@ void handleTouch() {
   gTouchIrq = false;
   int16_t x, y;
   bool pressed = touch.getPoint(&x, &y, 1) > 0;
+  if (pressed && bottomPanelVisible && !screenOff) bottomPanelLastTouch = now;
 
   // Pantalla apagada por PWR: no despertar por cualquier roce accidental.
   // PWR corto sigue despertando al instante; touch requiere mantener pulsado.
@@ -1053,7 +1059,7 @@ void handleTouch() {
     uint32_t dt = millis() - tStart;
     if (!holdFired && !swallowGesture) {
       if (abs(dx) > 80 && abs(dy) < 70 && dt < 800) onSwipe(dx > 0 ? 1 : -1);
-      else if (abs(dy) > 80 && abs(dx) < 70 && dt < 800) onSwipeV(dy > 0 ? 1 : -1);
+      else if (abs(dy) > 80 && abs(dx) < 70 && dt < 800) onSwipeV(dy > 0 ? 1 : -1, tY0);
       else if (dt < 1500 && abs(dx) < 40 && abs(dy) < 40) onTap(tX0, tY0);
     }
   }
@@ -1084,7 +1090,7 @@ bool inStepsHudHit(int16_t x, int16_t y);
 void openStepsCard();
 void drawStepsHud();
 
-void onSwipeV(int dir) {
+void onSwipeV(int dir, int16_t startY) {
   if (helpOpen) { helpOpen = false; clockOpen = true; clockDirty = true; lockTouchBrief(); sfxPlay(SFX_TAP); return; }
   if (pet.awaitingStarter()) return;  // bloqueado durante la eleccion de inicial
   if (wildPromptUntil && deadlineActive(millis(), wildPromptUntil)) return;
@@ -1095,6 +1101,23 @@ void onSwipeV(int dir) {
   if (cardOpen) {
     if (dir < 0) { cardOpen = false; expeditionTrainChoiceOpen = false; markUiDirty(); lockTouchBrief(); sfxPlay(SFX_TAP); }  // arriba cierra la ficha
     return;
+  }
+  // The lower panel has its own gestures. Swipes elsewhere retain their
+  // original behavior (up = profile, down = clock/settings).
+  if (!pet.isEgg() && !confirmUntil && !feedMenuUntil && !choiceKind) {
+    if (dir < 0 && !bottomPanelVisible && startY >= 380) {
+      bottomPanelVisible = true;
+      bottomPanelLastTouch = millis();
+      lockTouchBrief();
+      sfxPlay(SFX_MENU);
+      return;
+    }
+    if (dir > 0 && bottomPanelVisible && startY >= 312) {
+      bottomPanelVisible = false;
+      lockTouchBrief();
+      sfxPlay(SFX_TAP);
+      return;
+    }
   }
   if (dir > 0) {                    // deslizar abajo: ajustar hora
     if (!confirmUntil && !feedMenuUntil) openClock();
@@ -1431,7 +1454,7 @@ void onTap(int16_t x, int16_t y) {
     if (pet.canRunawayNow()) { pet.startRunaway(); return; }
     if (pet.wantFarewellButton()) { choiceKind = 2; choiceUntil = millis() + 12000; return; }
   }
-  for (int i = 0; i < 4; i++) {
+  for (int i = 0; bottomPanelVisible && i < 4; i++) {
     int dx = x - buttons[i].cx, dy = y - buttons[i].cy;
     if (dx * dx + dy * dy <= BTN_HIT * BTN_HIT) {
       Serial.printf("BTN %d\n", i);
@@ -1803,10 +1826,12 @@ void render() {
     drawBath();
     drawPoops();
     drawExpeditionHud();
-    // panel inferior: base limpia para barras y botones sobre el paisaje
-    gfx->fillRect(0, 312, 466, 154, gNight ? UI_BG_NIGHT : UI_BG_DAY);
-    drawBars();
-    drawButtons();
+    // Leave the landscape visible until the bottom-edge swipe reveals the panel.
+    if (bottomPanelVisible) {
+      gfx->fillRect(0, 312, 466, 154, gNight ? UI_BG_NIGHT : UI_BG_DAY);
+      drawBars();
+      drawButtons();
+    }
     drawCelebration();
     drawPetEvent();
     if (gameMenuOpen) drawGameMenu();
