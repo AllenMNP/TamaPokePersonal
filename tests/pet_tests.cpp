@@ -830,7 +830,7 @@ static void testNightHungerDropsSlowerWhenAwake() {
   dayPet.lastSeenEpoch = kNoonEpoch;
   gMockMillis = 0;
   EXPECT_TRUE(dayPet.update(PET_TICK_MS));
-  EXPECT_EQ(dayPet.fullness, 78);
+  EXPECT_EQ(dayPet.fullness, 80);  // no fractional point until a scheduled drop
 
   Pet nightPet = hatchedPet(4);
   nightPet.fullness = 80;
@@ -838,7 +838,7 @@ static void testNightHungerDropsSlowerWhenAwake() {
   nightPet.lastSeenEpoch = kNightEpoch;
   gMockMillis = 0;
   EXPECT_TRUE(nightPet.update(PET_TICK_MS));
-  EXPECT_EQ(nightPet.fullness, 79);
+  EXPECT_EQ(nightPet.fullness, 80);
   gMockMillis = 0;
 }
 
@@ -848,14 +848,96 @@ static void testOfflineNightHungerUsesHourOfEachMinute() {
   pet.fullness = 80;
   pet.sleeping = false;
   pet.syncClock(kNightEpoch + 5UL * 60UL);
-  EXPECT_EQ(pet.fullness, 75);
+  EXPECT_EQ(pet.fullness, 78);
 
   Pet dayPet = hatchedPet(4);
   dayPet.setClock(kNoonEpoch);
   dayPet.fullness = 80;
   dayPet.sleeping = false;
   dayPet.syncClock(kNoonEpoch + 5UL * 60UL);
-  EXPECT_EQ(dayPet.fullness, 70);
+  EXPECT_EQ(dayPet.fullness, 76);
+}
+
+static void testAwakeBaselineDrainTimes() {
+  struct Band { uint32_t age; uint8_t level; uint8_t hours[4]; };
+  const Band bands[] = {
+    { 0, 1, { 2, 6, 6, 4 } },
+    { 2520, 12, { 4, 14, 10, 6 } },
+    { 7920, 37, { 6, 12, 12, 8 } },
+    { 16800, 78, { 10, 8, 12, 10 } },
+  };
+  for (const auto &band : bands) {
+    for (int stat = 0; stat < 4; stat++) {
+      Pet pet = hatchedPet(4);
+      pet.ageMinutes = band.age;
+      pet.lastSeenEpoch = kNoonEpoch;
+      pet.fullness = pet.energy = pet.hygiene = pet.joy = 100;
+      EXPECT_EQ(pet.level(), band.level);
+      int minutes = band.hours[stat] * 60;
+      for (int i = 1; i <= minutes; i++) {
+        pet.poops = 0;
+        if (stat == 3) pet.fullness = pet.hygiene = 100; // isolate JOY
+        pet.update((uint32_t)i * PET_TICK_MS);
+        uint8_t value = stat == 0 ? pet.fullness : stat == 1 ? pet.energy :
+                        stat == 2 ? pet.hygiene : pet.joy;
+        // A full duration contains exactly 100 scheduled drops. The pet's
+        // existing age phase may put the final drop a few minutes earlier.
+        if (i == minutes) EXPECT_EQ(value, 0);
+      }
+    }
+  }
+}
+
+static void testNeedsBandBoundaries() {
+  struct Case { uint8_t level; uint8_t hours[4]; };
+  const Case cases[] = {
+    { 10, { 2, 6, 6, 4 } }, { 11, { 4, 14, 10, 6 } },
+    { 35, { 4, 14, 10, 6 } }, { 36, { 6, 12, 12, 8 } },
+    { 75, { 6, 12, 12, 8 } }, { 76, { 10, 8, 12, 10 } },
+  };
+  for (const auto &test : cases) {
+    for (int stat = 0; stat < 4; stat++) {
+      Pet pet = hatchedPet(4);
+      pet.ageMinutes = (uint32_t)(test.level - 1) * MINUTES_PER_LEVEL + 1;
+      pet.lastSeenEpoch = kNoonEpoch;
+      pet.fullness = pet.energy = pet.hygiene = pet.joy = 100;
+      EXPECT_EQ(pet.level(), test.level);
+      for (int minute = 1; minute <= 120; minute++) {
+        pet.poops = 0;
+        if (stat == 2) pet.fullness = 0; // no new poops during HYG measurement
+        if (stat == 3) pet.fullness = pet.hygiene = 100;
+        pet.update((uint32_t)minute * PET_TICK_MS);
+      }
+      EXPECT_EQ(pet.level(), test.level);  // no crossing into next band
+      uint8_t value = stat == 0 ? pet.fullness : stat == 1 ? pet.energy :
+                      stat == 2 ? pet.hygiene : pet.joy;
+      int expected = 100 - 12000 / (test.hours[stat] * 60);
+      EXPECT_TRUE(abs((int)value - expected) <= 1);
+    }
+  }
+}
+
+static void testSlowerDrainDuringSleepAndOffline() {
+  Pet sleepingPet = hatchedPet(4);
+  sleepingPet.ageMinutes = 0;
+  sleepingPet.sleeping = true;
+  sleepingPet.fullness = sleepingPet.joy = sleepingPet.hygiene = 100;
+  sleepingPet.update(12UL * PET_TICK_MS);
+  EXPECT_EQ(sleepingPet.fullness, 99);
+  EXPECT_EQ(sleepingPet.joy, 99);
+  EXPECT_EQ(sleepingPet.hygiene, 100);
+  sleepingPet.update(24UL * PET_TICK_MS);
+  EXPECT_EQ(sleepingPet.hygiene, 99);
+
+  Pet offline = hatchedPet(4);
+  offline.ageMinutes = 0;
+  offline.setClock(kNoonEpoch);
+  offline.fullness = offline.joy = offline.energy = offline.hygiene = 100;
+  offline.syncClock(kNoonEpoch + 24UL * 60UL);
+  EXPECT_EQ(offline.fullness, 80);
+  EXPECT_EQ(offline.joy, 90);
+  EXPECT_EQ(offline.energy, 94);
+  EXPECT_EQ(offline.hygiene, 94);
 }
 
 static void testShakePlayHasCooldownAndDailyCap() {
@@ -1250,6 +1332,9 @@ int main() {
   testDayphaseHelpers();
   testNightHungerDropsSlowerWhenAwake();
   testOfflineNightHungerUsesHourOfEachMinute();
+  testAwakeBaselineDrainTimes();
+  testNeedsBandBoundaries();
+  testSlowerDrainDuringSleepAndOffline();
   testShakePlayHasCooldownAndDailyCap();
   testWalkGivesCappedJoyAndBond();
   testStepCounterRewardsAndDailyReset();

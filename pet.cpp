@@ -104,6 +104,26 @@ static uint8_t dropTo(uint8_t v, uint8_t d, uint8_t fl) {
   return (v - fl > d) ? v - d : fl;
 }
 
+// Hours for a full bar to empty while awake, before poop/weight/low-stat
+// penalties. A new rate applies as soon as the pet enters a level band.
+struct NeedsHours { uint8_t food, energy, hygiene, joy; };
+static NeedsHours needsHours(uint8_t level) {
+  if (level <= 10) return { 2, 6, 6, 4 };    // baby
+  if (level <= 35) return { 4, 14, 10, 6 };  // adolescent
+  if (level <= 75) return { 6, 12, 12, 8 };  // adult
+  return { 10, 8, 12, 10 };                  // elder
+}
+
+// Spread 100 one-point drops across a full-bar duration, without changing
+// the one-minute tick used for age and leveling. The modulo also avoids overflow
+// on long-lived pets and requires no new saved state.
+static bool needsDrop(uint32_t minute, uint16_t durationMinutes) {
+  uint16_t phase = minute % durationMinutes;
+  return phase == 0 ||
+         (uint32_t)phase * 100 / durationMinutes !=
+         (uint32_t)(phase - 1) * 100 / durationMinutes;
+}
+
 void Pet::setClock(uint32_t nowEpoch) {
   lastSeenEpoch = nowEpoch;
   ensureStepDay();
@@ -130,18 +150,21 @@ void Pet::syncClock(uint32_t nowEpoch) {
     }
     if (sleeping) {  // descanso: baja lento y con suelo, igual que en vivo
       energy = clamp100(energy + 6);
-      if (ageMinutes % 2 == 0) {
+      if (ageMinutes % 12 == 0) {
         fullness = dropTo(fullness, 1, 30);
         joy = dropTo(joy, 1, 35);
       }
-      if (ageMinutes % 3 == 0) hygiene = dropTo(hygiene, 1, 45);
+      if (ageMinutes % 24 == 0) hygiene = dropTo(hygiene, 1, 45);
       continue;
     }
     uint32_t minuteEpoch = seen + (i + 1UL) * 60UL;
-    fullness = dropTo(fullness, nightFoodDrop(minuteEpoch), 15);
-    energy = dropTo(energy, 1, 15);
-    hygiene = dropTo(hygiene, 1, 15);
-    joy = dropTo(joy, 1, 15);
+    NeedsHours hours = needsHours(level());
+    uint16_t hungerMinutes = (uint16_t)hours.food * 60 *
+                             (nightFoodDrop(minuteEpoch) == 1 ? 2 : 1);
+    if (needsDrop(ageMinutes, hungerMinutes)) fullness = dropTo(fullness, 1, 15);
+    if (needsDrop(ageMinutes, (uint16_t)hours.energy * 60)) energy = dropTo(energy, 1, 15);
+    if (needsDrop(ageMinutes, (uint16_t)hours.hygiene * 60)) hygiene = dropTo(hygiene, 1, 15);
+    if (needsDrop(ageMinutes, (uint16_t)hours.joy * 60)) joy = dropTo(joy, 1, 15);
   }
   if (!isEgg()) {
     if (!sleeping) {  // durmiendo no ensucia
@@ -182,16 +205,16 @@ void Pet::tick() {
 
   // el sueño es descanso: la energia se recupera y las necesidades bajan MUCHO
   // mas lento que despierto y con suelo (amanece pidiendo algo de mimo, no a
-  // cero, sin descuidos ni escapadas). despierto: comida -2/min, hig/joy -1/min.
+  // cero, sin descuidos ni escapadas). Despierto: ritmo segun nivel.
   // El peso aun se quema; la racha de buen cuidado (goodTicks) queda en pausa.
   if (sleeping) {
     energy = clamp100(energy + 6);
     if (weight > 0 && ageMinutes % 3 == 0) weight--;
-    if (ageMinutes % 2 == 0) {                 // ~4x mas lento que despierto
+    if (ageMinutes % 12 == 0) {
       fullness = dropTo(fullness, 1, 30);
       joy = dropTo(joy, 1, 35);
     }
-    if (ageMinutes % 3 == 0) hygiene = dropTo(hygiene, 1, 45);
+    if (ageMinutes % 24 == 0) hygiene = dropTo(hygiene, 1, 45);
     checkMedals();  // aun puede cruzar un nivel por edad mientras duerme
     if (++ticksSinceSave >= 5) pendingSave = true;
     return;
@@ -199,12 +222,15 @@ void Pet::tick() {
 
   if (ageMinutes % MINUTES_PER_LEVEL == 0) sfxPlay(SFX_LEVEL);  // subio de nivel (despierto)
 
-  fullness = clamp100(fullness - nightFoodDrop(lastSeenEpoch));
-  energy = clamp100(energy - 1);
+  NeedsHours hours = needsHours(level());
+  uint16_t hungerMinutes = (uint16_t)hours.food * 60 *
+                           (nightFoodDrop(lastSeenEpoch) == 1 ? 2 : 1);
+  if (needsDrop(ageMinutes, hungerMinutes)) fullness = clamp100(fullness - 1);
+  if (needsDrop(ageMinutes, (uint16_t)hours.energy * 60)) energy = clamp100(energy - 1);
   if (fullness > 40 && poops < 3 && random(100) < 15) poops++;
 
-  hygiene = clamp100(hygiene - 1 - 4 * poops);
-  // el sobrepeso da pereza: la energia cae el doble
+  hygiene = clamp100(hygiene - (needsDrop(ageMinutes, (uint16_t)hours.hygiene * 60) ? 1 : 0) - 4 * poops);
+  // el sobrepeso da pereza: penalizacion adicional a la perdida base
   if (weight > 50) energy = clamp100(energy - 1);
   if (weight > 0 && ageMinutes % 3 == 0) weight--;
 
@@ -218,7 +244,7 @@ void Pet::tick() {
     goodTicks = 0;
   }
 
-  int dJoy = -1;
+  int dJoy = needsDrop(ageMinutes, (uint16_t)hours.joy * 60) ? -1 : 0;
   if (fullness < 30) dJoy -= 2;
   if (hygiene < 30) dJoy -= 2;
   joy = clamp100(joy + dJoy);
