@@ -52,7 +52,6 @@ hardware diagnostics.
 - profile, personality, medals, collector ranks and cosmetic frames
 - RTC-based day/night and offline progression
 - synthetic species chirps and sound effects; no game audio or ROM samples
-- subtle moving `@SE` attribution watermark
 - persistent step counter visible at top left and on the Steps/Trail card
 - complete browser save backup/restore with an automatic safety backup
 - Pokédex filters for region, raised, caught and Shiny Pokémon
