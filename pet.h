@@ -192,6 +192,7 @@ public:
   void playResult(uint8_t score);  // recompensa del minijuego (entrena VEL)
   uint8_t applyCatchResult(uint8_t score);  // legacy Catch minigame
   uint8_t applyGuessResult(uint8_t score);  // updates the same saved record slot
+  void applyRpsResult(bool won);  // one reward and energy cost per completed match
   uint8_t applyMemoResult(uint8_t rounds);
   uint8_t applyCleanResult(uint8_t score);
   uint8_t applyTypeResult(uint8_t score);

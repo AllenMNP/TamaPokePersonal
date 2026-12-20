@@ -20,6 +20,8 @@ struct SdMon {
 enum : uint8_t {
   PMD_IDLE = 0, PMD_WALKL, PMD_WALKR, PMD_SLEEP, PMD_EAT, PMD_HURT,
   PMD_ATTACK, PMD_POSE, PMD_HOP, PMD_NOD, PMD_BREATH, PMD_SIT,
+  // Optional side-facing actions (currently packed only for Mudkip #258).
+  PMD_ATTACK_L, PMD_ATTACK_R, PMD_HURT_L, PMD_HURT_R,
   PMD_NACTS
 };
 

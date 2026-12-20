@@ -27,6 +27,7 @@
 #include "pet.h"
 #include "sdmon.h"
 #include "guess_game.h"
+#include "rps_game.h"
 #include "rtcbat.h"
 #include "i18n.h"
 #include "audio.h"
@@ -68,6 +69,7 @@ SdMon mon;          // sprite B/N (respaldo y minijuego si no hay PMD)
 PmdMon pmd;         // sprite PMD multi-accion (pantalla principal)
 PmdMon evoPmd;      // forma anterior, solo durante el parpadeo de evolucion
 PmdMon wildPmd;     // rival salvaje en la pantalla de combate
+PmdMon rpsPmd;      // optional opponent in RPS (fallback: player's sprite)
 int16_t monFor = -2;
 bool monShinyFor = false;
 
@@ -128,7 +130,7 @@ uint32_t nextAmbientSoundAt = 0;
 // minijuego "toques": mantener la pokeball en el aire
 bool gameOpen = false;
 bool gameMenuOpen = false;
-uint8_t gameMode = 0;  // 0 ball, 1 guess, 2 memo
+uint8_t gameMode = 0;  // 0 ball, 1 guess, 2 memo, 3 RPS, 4 type
 uint32_t gameOverUntil = 0;
 float ballX, ballY, ballVX, ballVY, gamePetX;
 uint8_t gameScore, gameMisses;
@@ -149,7 +151,12 @@ uint32_t memoFlashUntil = 0, memoFailUntil = 0, memoTurnUntil = 0;
 int16_t cleanX[4] = { 0 }, cleanY[4] = { 0 };
 bool cleanAlive[4] = { false };
 uint32_t cleanUntil = 0, cleanSpawnAt = 0;
-uint8_t cleanActive = 0;
+uint8_t cleanActive = 0; // legacy Clean implementation (not selectable)
+uint8_t rpsPlayerWins = 0, rpsOpponentWins = 0;
+uint8_t rpsPlayerMove = 0, rpsOpponentMove = 0;
+int8_t rpsLastOutcome = 0;
+uint32_t rpsAnimationUntil = 0, rpsAnimationStart = 0;
+int16_t rpsOpponentDex = 0;
 uint8_t typeEnemy = TYPE_GRASS;
 uint8_t typeChoice[3] = { TYPE_FIRE, TYPE_WATER, TYPE_GRASS };
 uint8_t typeCorrect = 0;
@@ -213,6 +220,8 @@ bool mainScreenReadyForShake();
 void maybeOfferMorning(uint32_t now);
 uint32_t pmdActTotalMs(const PmdAct &a);
 void flushStampedFrame();
+void drawPmdActM(PmdMon &m, uint8_t actId, int cx, int groundY, uint32_t t,
+                 bool loop, bool sil, uint8_t maxS, bool flipX = false);
 void startBattleWith(int16_t forcedDex, uint8_t forcedLevel, int8_t forcedShiny = -1);
 void startBattle();
 
@@ -1074,9 +1083,9 @@ StrId dayPhaseTextId(uint8_t phase);
 bool mainScreenReadyForShake();
 void maybeOfferMorning(uint32_t now);
 uint32_t pmdActTotalMs(const PmdAct &a);
-void startCleanGame();
+void startRpsGame();
 void startTypeGame();
-void cleanTap(int16_t x, int16_t y);
+void rpsTap(int16_t x, int16_t y);
 void typeTap(int16_t x, int16_t y);
 void expeditionCardTap(int16_t x, int16_t y);
 uint32_t expeditionNowEpoch();
@@ -1210,7 +1219,7 @@ void startGameMenuChoice(uint8_t idx) {
     case 0: startGame(); break;
     case 1: startGuessGame(); break;
     case 2: startMemoGame(); break;
-    case 3: startCleanGame(); break;
+    case 3: startRpsGame(); break;
     case 4: startTypeGame(); break;
   }
 }
@@ -1949,6 +1958,24 @@ void startCleanGame() {
   sfxPlay(SFX_GAME_START);
 }
 
+void startRpsGame() {
+  if (pet.isEgg() || pet.sleeping || pet.ceremony) return;
+  gameMenuOpen = false;
+  gameOpen = true;
+  gameMode = 3;
+  gameOverUntil = 0;
+  rpsAnimationUntil = 0;
+  rpsPlayerWins = rpsOpponentWins = 0;
+  rpsPmd.unload();
+  cacheDayScene(0);  // reserve Meadow before loading optional opponent art
+  rpsOpponentDex = 1 + random(DEX_COUNT);
+  if (rpsOpponentDex == pet.speciesId && DEX_COUNT > 1)
+    rpsOpponentDex = rpsOpponentDex % DEX_COUNT + 1;
+  // Failure to load is fine: the right side mirrors the player's species.
+  rpsPmd.load(rpsOpponentDex);
+  sfxPlay(SFX_GAME_START);
+}
+
 static const uint8_t TYPE_DEF_POOL[] = {
   TYPE_GRASS, TYPE_FIRE, TYPE_WATER, TYPE_ELECTRIC, TYPE_ROCK, TYPE_GROUND,
   TYPE_FLYING, TYPE_POISON, TYPE_PSYCHIC, TYPE_GHOST, TYPE_DRAGON, TYPE_ICE
@@ -2022,7 +2049,7 @@ void gameTap(int16_t x, int16_t y) {
     return;
   }
   if (gameMode == 3) {
-    cleanTap(x, y);
+    rpsTap(x, y);
     return;
   }
   if (gameMode == 4) {
@@ -2134,6 +2161,24 @@ void memoTap(int16_t x, int16_t y) {
     if (memoLen >= 14) finishMemoGame();
     else startMemoRound();
   }
+}
+
+void rpsTap(int16_t x, int16_t y) {
+  if (gameOverUntil || rpsAnimationUntil) return;
+  if (y < 72) { gameOpen = false; rpsPmd.unload(); sfxPlay(SFX_TAP); return; }
+  // Three buttons fit inside the round screen at the bottom.
+  if (y < 354 || y >= 412) return;
+  int choice = x >= 90 && x < 180 ? 0 : x >= 188 && x < 278 ? 1 :
+               x >= 286 && x < 376 ? 2 : -1;
+  if (choice < 0) return;
+  rpsPlayerMove = choice;
+  rpsOpponentMove = random(3);
+  rpsLastOutcome = rpsOutcome(rpsPlayerMove, rpsOpponentMove);
+  if (rpsLastOutcome > 0) rpsPlayerWins++;
+  else if (rpsLastOutcome < 0) rpsOpponentWins++;
+  rpsAnimationStart = millis();
+  rpsAnimationUntil = rpsAnimationStart + 1500;
+  sfxPlay(rpsLastOutcome < 0 ? SFX_MINIGAME_BAD : SFX_MINIGAME_OK);
 }
 
 void finishCleanGame() {
@@ -2515,6 +2560,110 @@ void renderMemoGame() {
   flushStampedFrame();
 }
 
+void renderRpsGame() {
+  uint32_t now = millis();
+  if (rpsAnimationUntil && deadlineReached(now, rpsAnimationUntil)) {
+    rpsAnimationUntil = 0;
+    if (rpsFinished(rpsPlayerWins, rpsOpponentWins)) {
+      bool won = rpsPlayerWins > rpsOpponentWins;
+      pet.applyRpsResult(won);
+      gameOverUntil = now + 4000;
+      sfxPlay(won ? SFX_LEVEL : SFX_MINIGAME_BAD);
+    }
+  }
+  cacheDayScene(0);
+  drawScene(0);  // the same Meadow background used by the main screen
+  gfx->fillRoundRect(158, 28, 150, 32, 8, UI_WHITE);
+  gfx->setTextColor(UI_INK);
+  gfx->setTextSize(3);
+  gfx->setCursor(206, 33); gfx->print("RPS");
+  char score[24];
+  snprintf(score, sizeof(score), "%u - %u", rpsPlayerWins, rpsOpponentWins);
+  gfx->fillRoundRect(160, 68, 146, 28, 8, UI_WHITE);
+  gfx->setTextColor(UI_INK); gfx->setTextSize(2);
+  gfx->setCursor(CX - strlen(score) * 6, 74); gfx->print(score);
+  // Loop side-facing Walk between rounds. Use packed directional Attack/Hurt
+  // during the round when available; otherwise lunge/recoil with Walk.
+  PmdMon &opponent = rpsPmd.loaded ? rpsPmd : pmd;
+  uint32_t elapsed = rpsAnimationUntil ? now - rpsAnimationStart : 0;
+  bool leftAttacks = rpsAnimationUntil && rpsLastOutcome >= 0;
+  bool rightAttacks = rpsAnimationUntil && rpsLastOutcome <= 0;
+  int motion = rpsAnimationUntil ? (elapsed < 520 ? (int)(elapsed * 18 / 520) :
+                                     elapsed < 900 ? (int)((900 - elapsed) * 18 / 380) : 0) : 0;
+  int leftX = 140 + (leftAttacks ? motion : rpsAnimationUntil ? -motion / 2 : 0);
+  int rightX = 326 - (rightAttacks ? motion : rpsAnimationUntil ? -motion / 2 : 0);
+  if (pmd.loaded) {
+    uint8_t act = pmd.has(PMD_WALKR) ? PMD_WALKR : pmd.has(PMD_WALKL) ? PMD_WALKL : PMD_IDLE;
+    bool flip = act == PMD_WALKL;
+    bool sideAction = false;
+    if (rpsAnimationUntil) {
+      uint8_t side = leftAttacks ? PMD_ATTACK_R : PMD_HURT_R;
+      if (pmd.has(side)) { act = side; flip = false; sideAction = true; }
+      else if (pmd.has(leftAttacks ? PMD_ATTACK_L : PMD_HURT_L)) {
+        act = leftAttacks ? PMD_ATTACK_L : PMD_HURT_L;
+        flip = true; sideAction = true;
+      }
+    }
+    drawPmdActM(pmd, act, leftX, 296,
+                rpsAnimationUntil ? ((sideAction || leftAttacks) ? elapsed : 0) : now,
+                !rpsAnimationUntil || (!sideAction && leftAttacks), false, 3, flip);
+  } else {
+    const uint8_t *thumb = thumbs.get(pet.speciesId);
+    if (thumb) drawThumb(thumb, 92, 172, 3, false);
+    else {
+      int fi = flashIdxForDex(pet.speciesId);
+      if (fi < 0) fi = 0;  // stock flash sprite if no SD art at all
+      drawMap(SPECIES[fi].sprite, SPRITE_H, 108, 202, 2, false);
+    }
+  }
+  if (opponent.loaded) {
+    uint8_t act = opponent.has(PMD_WALKL) ? PMD_WALKL : opponent.has(PMD_WALKR) ? PMD_WALKR : PMD_IDLE;
+    bool flip = act == PMD_WALKR;
+    bool sideAction = false;
+    if (rpsAnimationUntil) {
+      uint8_t side = rightAttacks ? PMD_ATTACK_L : PMD_HURT_L;
+      if (opponent.has(side)) { act = side; flip = false; sideAction = true; }
+      else if (opponent.has(rightAttacks ? PMD_ATTACK_R : PMD_HURT_R)) {
+        act = rightAttacks ? PMD_ATTACK_R : PMD_HURT_R;
+        flip = true; sideAction = true;
+      }
+    }
+    drawPmdActM(opponent, act, rightX, 296,
+                rpsAnimationUntil ? ((sideAction || rightAttacks) ? elapsed : 0) : now,
+                !rpsAnimationUntil || (!sideAction && rightAttacks), false, 3, flip);
+  } else {
+    const uint8_t *thumb = thumbs.get(pet.speciesId);
+    if (thumb) drawThumb(thumb, 278, 172, 3, false);
+    else {
+      int fi = flashIdxForDex(pet.speciesId);
+      if (fi < 0) fi = 0;
+      drawMap(SPECIES[fi].sprite, SPRITE_H, 294, 202, 2, false);
+    }
+  }
+  if (gameOverUntil) {
+    gfx->fillRoundRect(98, 316, 270, 52, 10, UI_WHITE);
+    gfx->setTextSize(2); gfx->setTextColor(UI_INK);
+    gfx->setCursor(148, 334); gfx->print("FINAL SCORE");
+    if (deadlineReached(now, gameOverUntil)) { gameOpen = false; rpsPmd.unload(); }
+  } else if (rpsAnimationUntil) {
+    gfx->fillRoundRect(138, 325, 190, 28, 9, UI_WHITE);
+    gfx->setTextColor(UI_INK); gfx->setTextSize(2);
+    const char *result = rpsLastOutcome > 0 ? "YOU WIN" : rpsLastOutcome < 0 ? "YOU LOSE" : "TIE";
+    gfx->setCursor(CX - strlen(result) * 6, 331); gfx->print(result);
+  } else {
+    const char *labels[3] = { "ROCK", "PAPER", "SCISSORS" };
+    for (int i = 0; i < 3; i++) {
+      int x = 90 + i * 98;
+      gfx->fillRoundRect(x, 354, 90, 58, 12, UI_WHITE);
+      gfx->drawRoundRect(x, 354, 90, 58, 12, UI_INK);
+      gfx->setTextColor(UI_INK); gfx->setTextSize(1);
+      gfx->setCursor(x + (90 - strlen(labels[i]) * 6) / 2, 378);
+      gfx->print(labels[i]);
+    }
+  }
+  flushStampedFrame();
+}
+
 void renderCleanGame() {
   uint32_t now = millis();
   if (gameOverUntil) {
@@ -2642,7 +2791,7 @@ void renderGame() {
     return;
   }
   if (gameMode == 3) {
-    renderCleanGame();
+    renderRpsGame();
     return;
   }
   if (gameMode == 4) {
@@ -3504,7 +3653,7 @@ static const char *const HELP_LINES[LANG_COUNT][HELP_PAGE_COUNT][HELP_LINE_COUNT
   {
     { "Low food = slip-up.", "Play raises joy.", "Bath cleans dirt.", "Petting gives joy/bond.", "High weight slows you.", "Candy cheers but fattens." },
     { "Sleep restores energy.", "Needs decay slower asleep.", "Light toggles sleep.", "Short PWR screen off.", "Power Save light-sleeps.", "No erase keeps saves." },
-    { "Ball: tap the ball.", "Guess: name silhouette.", "Memo: repeat sequence.", "Clean: tap stains.", "Type: pick advantage.", "Records and training." },
+    { "Ball: tap the ball.", "Guess: name silhouette.", "Memo: repeat sequence.", "RPS: first to two wins.", "Type: pick advantage.", "Records and training." },
     { "Quick: lower damage.", "Enemy dodges less.", "You take less damage.", "Heavy: more damage.", "More risk/counterplay.", "Not always best." },
     { "Dodge avoids damage.", "Success: Counter ready.", "Next attack hits harder.", "Rest heals only 2x.", "Rest also gives Guard.", "Types change damage." },
     { "Pokedex: side swipe.", "Raised and caught count.", "10/25/50/100/151/160/200/251/300/386: frames.", "Profile: choose frame.", "Known detail: species chirp.", "SND ALL: tap pet." },
@@ -4059,7 +4208,7 @@ void renderCardPersonality() {
   drawPersonalityRecord(52, 294, T(S_GAME_BALL), pet.gameHi, UI_BAR_OK);
   drawPersonalityRecord(178, 294, T(S_GAME_CATCH), pet.catchHi, UI_BAR_WARN);
   drawPersonalityRecord(304, 294, T(S_GAME_MEMO), pet.memoHi, 0x4C98);
-  drawPersonalityRecord(52, 334, T(S_GAME_CLEAN), pet.cleanHi, UI_BAR_OK);
+  // RPS has no high score; the old Clean record remains in saves but is hidden.
   drawPersonalityRecord(178, 334, T(S_GAME_TYPE), pet.typeHi, 0xF3B7);
   drawPersonalityRecord(304, 334, T(S_BATTLE), pet.bestBattleStreak, UI_BAR_BAD);
 }
@@ -5575,7 +5724,7 @@ uint8_t pmdFrameAt(const PmdAct &a, uint32_t t, bool loop) {
 
 // dibuja una accion anclada por la base (centro-x, suelo) y devuelve su escala
 // dibuja una accion de un PmdMon concreto (m); drawPmdAct usa el global pmd
-void drawPmdActM(PmdMon &m, uint8_t actId, int cx, int groundY, uint32_t t, bool loop, bool sil, uint8_t maxS) {
+void drawPmdActM(PmdMon &m, uint8_t actId, int cx, int groundY, uint32_t t, bool loop, bool sil, uint8_t maxS, bool flipX) {
   const PmdAct &a = m.acts[actId];
   if (!a.frames) return;
   uint8_t sBase = m.acts[PMD_IDLE].h ? 170 / m.acts[PMD_IDLE].h : 5;
@@ -5593,7 +5742,8 @@ void drawPmdActM(PmdMon &m, uint8_t actId, int cx, int groundY, uint32_t t, bool
     for (int c = 0; c < a.w; c++) {
       uint8_t idx = row[c];
       if (idx == 0xFF) continue;
-      gfx->fillRect(x0 + c * s, y0 + r * s, s, s, sil ? INK_K : m.pal[idx]);
+      gfx->fillRect(x0 + (flipX ? a.w - 1 - c : c) * s, y0 + r * s, s, s,
+                    sil ? INK_K : m.pal[idx]);
     }
   }
 }

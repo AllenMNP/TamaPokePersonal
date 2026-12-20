@@ -1000,6 +1000,17 @@ uint8_t Pet::applyGuessResult(uint8_t score) {
   return gain;
 }
 
+void Pet::applyRpsResult(bool won) {
+  if (ceremony != CER_NONE || isEgg()) return;
+  joy = clamp100((int)joy + (won ? 50 : 25));
+  energy = dropTo(energy, 10, 5);  // Ball minigame's base energy cost
+  if (won) heartUntil = millis() + HEART_MS;
+  addBond(won ? 2 : 1);
+  registerCare();
+  noteDailyGoal(DAILY_GOAL_PLAY, 1);
+  save();
+}
+
 uint8_t Pet::applyMemoResult(uint8_t rounds) {
   if (ceremony != CER_NONE || isEgg()) return 0;
   uint8_t gain = rounds / 2;

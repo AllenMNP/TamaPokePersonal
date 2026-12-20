@@ -54,6 +54,12 @@ ACTIONS = [
     (10, 'DeepBreath', 0),
     (11, 'Sit', 0),
 ]
+# Side-facing RPS actions for every species that has directional Attack/Hurt.
+# Keep original front-facing actions for battle and main-screen behavior.
+RPS_ACTIONS = [
+    (12, 'Attack', 6), (13, 'Attack', 2),
+    (14, 'Hurt', 6), (15, 'Hurt', 2),
+]
 
 
 def fetch(url, dest):
@@ -113,7 +119,7 @@ def pack(dexnum, shiny=False):
 
     colmap, pal = {}, []
     packed = []
-    for aid, name, row in ACTIONS:
+    for aid, name, row in ACTIONS + RPS_ACTIONS:
         if name not in anims or anims[name] is None:
             continue
         fw, fh, durs, srcname = anims[name]
@@ -122,6 +128,9 @@ def pack(dexnum, shiny=False):
             continue
         im = Image.open(png).convert('RGBA')
         rows = im.size[1] // fh
+        # Do not silently pack front-facing frames for an absent side action.
+        if aid >= 12 and rows <= row:
+            continue
         r = row if rows > row else 0
         nf = min(len(durs), im.size[0] // fw, 24)
         data = bytearray()
@@ -149,7 +158,8 @@ def pack(dexnum, shiny=False):
 
     os.makedirs(OUT, exist_ok=True)
     path = os.path.join(OUT, f'p{"s" if shiny else ""}{dexnum:03d}.bin')
-    with open(path, 'wb') as f:
+    tmp = path + '.tmp'
+    with open(tmp, 'wb') as f:
         f.write(b'TPK2')
         f.write(struct.pack('<BH', len(packed), len(pal)))
         for r, g, b in pal:
@@ -158,6 +168,7 @@ def pack(dexnum, shiny=False):
             f.write(struct.pack('<4B', aid, fw, fh, nf))
             f.write(struct.pack(f'<{nf}H', *ms))
             f.write(data)
+    os.replace(tmp, path)
     kb = os.path.getsize(path) / 1024
     print(f"  -> p{'s' if shiny else ''}{dexnum:03d}.bin: {len(packed)} acciones, "
           f"{len(pal)} colores, {kb:.0f} KB")
