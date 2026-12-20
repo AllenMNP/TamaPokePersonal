@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Copy the six RGB565 landscape backgrounds to the board's microSD over USB.
+"""Copy RGB565 landscape or Guess backgrounds to the board's microSD over USB.
 
 From the repository root, with pyserial installed:
   python3 tools/send_scenes.py --port /dev/cu.usbmodem2101
   python3 tools/send_scenes.py --port /dev/cu.usbmodem2101 --scene beach
+  python3 tools/send_scenes.py --port /dev/cu.usbmodem2101 --scene guess
 
 Requires firmware with the PUT protocol and a mounted microSD card. Restart
 once the transfer completes: the firmware caches the active background in PSRAM.
@@ -19,6 +20,7 @@ SCENES = {
     "meadow": b"MDAY", "beach": b"BDAY", "forest": b"FDAY",
     "volcano": b"VDAY", "mountain": b"CDAY", "snow": b"SDAY",
 }
+GUESS_MAGIC = b"GDAY"
 WIDTH = HEIGHT = 466
 SIZE = 8 + WIDTH * HEIGHT * 2
 SDCARD = Path(__file__).resolve().parent / "sdcard"
@@ -29,12 +31,13 @@ def files_to_send(scene=None):
     selected = [scene] if scene else list(SCENES)
     files = []
     for biome in selected:
-        path = SDCARD / f"{biome}-day.rgb565"
+        path = SDCARD / ("guess-background.rgb565" if biome == "guess" else f"{biome}-day.rgb565")
         if not path.is_file() or path.stat().st_size != SIZE:
             raise ValueError(f"Missing or wrong-size scene: {path} (expected {SIZE} bytes)")
         with path.open("rb") as f:
             header = f.read(8)
-        if header != SCENES[biome] + WIDTH.to_bytes(2, "little") + HEIGHT.to_bytes(2, "little"):
+        magic = GUESS_MAGIC if biome == "guess" else SCENES[biome]
+        if header != magic + WIDTH.to_bytes(2, "little") + HEIGHT.to_bytes(2, "little"):
             raise ValueError(f"Invalid scene header: {path}")
         files.append(path)
     return files
@@ -69,7 +72,7 @@ def send_file(port, path):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", help="USB serial port (for example /dev/cu.usbmodem2101)")
-    parser.add_argument("--scene", choices=SCENES, help="transfer one biome instead of all six")
+    parser.add_argument("--scene", choices=(*SCENES, "guess"), help="transfer one biome or Guess instead of all six landscapes")
     args = parser.parse_args(argv)
     files = files_to_send(args.scene)
     ports = glob.glob("/dev/cu.usbmodem*")

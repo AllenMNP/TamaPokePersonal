@@ -186,6 +186,17 @@ static void testCatchRewardTrainsSpeedAndRecord() {
   EXPECT_EQ(pet.catchHi, 18);
 }
 
+static void testGuessRecordsWithoutCatchingPokemon() {
+  Pet pet = hatchedPet(7);
+  pet.catchHi = 2;
+  uint16_t caught = pet.caughtCount();
+  EXPECT_EQ(pet.applyGuessResult(6), 2);
+  EXPECT_EQ(pet.catchHi, 6);
+  EXPECT_EQ(pet.caughtCount(), caught);
+  pet.applyGuessResult(3);
+  EXPECT_EQ(pet.catchHi, 6);
+}
+
 static void testMemoRewardTrainsDefenseAndRecord() {
   Pet pet = hatchedPet(1);
   pet.trDef = 99;
@@ -1301,6 +1312,7 @@ int main() {
   testCareMistakeDelaysEvolution();
   testTrainingRewardsClampAndAffectNeeds();
   testCatchRewardTrainsSpeedAndRecord();
+  testGuessRecordsWithoutCatchingPokemon();
   testMemoRewardTrainsDefenseAndRecord();
   testCleanRewardImprovesHygieneAndRecord();
   testTypeRewardTrainsAttackAndRecord();

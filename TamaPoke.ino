@@ -26,6 +26,7 @@
 #include "dex.h"
 #include "pet.h"
 #include "sdmon.h"
+#include "guess_game.h"
 #include "rtcbat.h"
 #include "i18n.h"
 #include "audio.h"
@@ -127,7 +128,7 @@ uint32_t nextAmbientSoundAt = 0;
 // minijuego "toques": mantener la pokeball en el aire
 bool gameOpen = false;
 bool gameMenuOpen = false;
-uint8_t gameMode = 0;  // 0 ball, 1 catch, 2 memo
+uint8_t gameMode = 0;  // 0 ball, 1 guess, 2 memo
 uint32_t gameOverUntil = 0;
 float ballX, ballY, ballVX, ballVY, gamePetX;
 uint8_t gameScore, gameMisses;
@@ -136,9 +137,8 @@ uint32_t hitTime = 0;
 uint32_t ballLastHitAt = 0;
 bool gameNewHi = false;
 uint8_t gameGain = 0;
-uint32_t catchUntil = 0, catchTargetUntil = 0;
-int16_t catchX = 0, catchY = 0;
-uint8_t catchIcon = 0;
+int16_t guessChoices[4] = {};
+uint8_t guessCorrect = 0;
 uint8_t memoSeq[14] = { 0 };
 uint8_t memoLen = 0, memoShow = 0, memoInput = 0, memoRounds = 0;
 uint32_t memoNextAt = 0;
@@ -1038,7 +1038,7 @@ void handleTouch() {
       gameTap(x, y);         // ball: cuenta al tocar, no al soltar
       swallowGesture = true; // evita doble tap al levantar el dedo
     } else if (!swallowGesture && gameOpen && gameMode == 1) {
-      catchTap(x, y);        // juego de reflejos: cuenta al tocar, no al soltar
+      guessTap(x, y);        // one answer per press
       swallowGesture = true; // evita doble tap al levantar el dedo
     }
   } else if (pressed) {  // sigue apoyado
@@ -1208,7 +1208,7 @@ int8_t gameMenuHit(int16_t x, int16_t y) {
 void startGameMenuChoice(uint8_t idx) {
   switch (GAME_MENU_TILES[idx].game) {
     case 0: startGame(); break;
-    case 1: startCatchGame(); break;
+    case 1: startGuessGame(); break;
     case 2: startMemoGame(); break;
     case 3: startCleanGame(); break;
     case 4: startTypeGame(); break;
@@ -1514,6 +1514,8 @@ static const char *const SCENE_MAGIC[6] = {
   "MDAY", "BDAY", "FDAY", "VDAY", "CDAY", "SDAY"
 };
 uint16_t *dayScenePixels = nullptr;
+uint16_t *guessBackgroundPixels = nullptr;
+void drawGameScene();
 int8_t cachedDayBiome = -1;
 uint16_t *loadDayScene(const char *path, const char *magic) {
   if (!sdReady) return nullptr;
@@ -1537,6 +1539,11 @@ uint16_t *loadDayScene(const char *path, const char *magic) {
   file.close();
   return pixels;
 }
+void drawGuessBackground() {
+  if (guessBackgroundPixels) gfx->draw16bitRGBBitmap(0, 0, guessBackgroundPixels, 466, 466);
+  else drawGameScene();  // missing SD file: still playable
+}
+
 void cacheDayScene(uint8_t biome) {
   if (biome >= 6 || cachedDayBiome == biome) return;
   if (dayScenePixels) { free(dayScenePixels); dayScenePixels = nullptr; }
@@ -1856,18 +1863,13 @@ void startGame() {
   sfxPlay(SFX_GAME_START);
 }
 
-void spawnCatchTarget() {
-  catchX = 86 + random(294);
-  catchY = 118 + random(206);
-  catchIcon = random(3);
-  uint32_t life = 980;
-  uint32_t speedup = (uint32_t)gameScore * 35;
-  if (speedup > 530) speedup = 530;
-  life -= speedup;
-  catchTargetUntil = millis() + life;
+bool nextGuessQuestion() {
+  return makeGuessQuestion(guessChoices, guessCorrect, DEX_COUNT,
+                           [](int16_t dex) { return thumbs.get(dex) != nullptr; },
+                           [](uint16_t n) { return (uint16_t)random(n); });
 }
 
-void startCatchGame() {
+void startGuessGame() {
   if (pet.isEgg() || pet.sleeping || pet.ceremony) return;
   gameMenuOpen = false;
   gameOpen = true;
@@ -1877,8 +1879,15 @@ void startCatchGame() {
   gameMisses = 0;
   gameNewHi = false;
   gameGain = 0;
-  catchUntil = millis() + 20000;
-  spawnCatchTarget();
+  if (!nextGuessQuestion()) {
+    gameOpen = false;
+    snprintf(petEventMsg, sizeof(petEventMsg), "%s", T(S_LOAD_SPRITES));
+    petEventFeedbackUntil = millis() + 2500;
+    return;
+  }
+  // Only keep one full-screen SD image in PSRAM while Guess is active.
+  if (dayScenePixels) { free(dayScenePixels); dayScenePixels = nullptr; cachedDayBiome = -1; }
+  guessBackgroundPixels = loadDayScene("/guess-background.rgb565", "GDAY");
   sfxPlay(SFX_GAME_START);
 }
 
@@ -2005,7 +2014,7 @@ int ballHitRadius() {
 
 void gameTap(int16_t x, int16_t y) {
   if (gameMode == 1) {
-    catchTap(x, y);
+    guessTap(x, y);
     return;
   }
   if (gameMode == 2) {
@@ -2048,28 +2057,33 @@ void gameTap(int16_t x, int16_t y) {
   }
 }
 
-void finishCatchGame() {
+void finishGuessGame() {
   gameNewHi = (gameScore > pet.catchHi);
-  gameGain = pet.applyCatchResult(gameScore);
+  gameGain = pet.applyGuessResult(gameScore);
   sfxPlay(gameNewHi && gameScore > 0 ? SFX_MEDAL : SFX_LEVEL);
   gameOverUntil = millis() + 4000;
 }
 
-void catchTap(int16_t x, int16_t y) {
+void guessTap(int16_t x, int16_t y) {
   if (gameOverUntil) return;
-  if (y < 72) { gameOpen = false; sfxPlay(SFX_TAP); return; }
-  int dx = x - catchX, dy = y - catchY;
-  if (dx * dx + dy * dy <= 52 * 52) {
-    gameScore++;
-    hitX = catchX;
-    hitY = catchY;
-    hitTime = millis();
+  if (y < 72) {
+    gameOpen = false;
+    if (guessBackgroundPixels) { free(guessBackgroundPixels); guessBackgroundPixels = nullptr; }
+    sfxPlay(SFX_TAP);
+    return;
+  }
+  // Inset both rows so the lower buttons fit within the circular display.
+  int col = x >= 96 && x < 228 ? 0 : x >= 238 && x < 370 ? 1 : -1;
+  int row = y >= 326 && y < 380 ? 0 : y >= 386 && y < 440 ? 1 : -1;
+  if (col < 0 || row < 0) return;
+  uint8_t picked = row * 2 + col;
+  if (guessAnswerCorrect(picked, guessCorrect)) {
+    if (gameScore < 255) gameScore++;
     sfxPlay(SFX_MINIGAME_OK);
-    spawnCatchTarget();
-  } else if (++gameMisses >= 3) {
-    finishCatchGame();
+    if (gameScore == 255 || !nextGuessQuestion()) finishGuessGame();
   } else {
     sfxPlay(SFX_MINIGAME_BAD);
+    finishGuessGame();
   }
 }
 
@@ -2343,9 +2357,14 @@ void drawGameScene() {
 }
 
 void drawGameResult(const char *recordFmt, uint16_t record, StrId gainFmt) {
-  drawGameScene();
+  if (gameMode == 1) drawGuessBackground();
+  else drawGameScene();
   if (deadlineReached(millis(), gameOverUntil)) {
     gameOpen = false;
+    if (gameMode == 1 && guessBackgroundPixels) {
+      free(guessBackgroundPixels);
+      guessBackgroundPixels = nullptr;
+    }
     return;
   }
   bool night = sceneHour() < 6 || sceneHour() >= 20;
@@ -2377,53 +2396,41 @@ void drawGameResult(const char *recordFmt, uint16_t record, StrId gainFmt) {
   flushStampedFrame();
 }
 
-void renderCatchGame() {
-  uint32_t now = millis();
+void renderGuessGame() {
   if (gameOverUntil) {
     drawGameResult(T(S_RECORD_FMT), pet.catchHi, S_SPD_GAIN_FMT);
     return;
   }
-  if (deadlineReached(now, catchUntil) || gameMisses >= 3) {
-    finishCatchGame();
-    return;
-  }
-  if (deadlineReached(now, catchTargetUntil)) {
-    if (++gameMisses >= 3) {
-      finishCatchGame();
-      return;
-    }
-    spawnCatchTarget();
-  }
-  drawGameScene();
-  bool night = sceneHour() < 6 || sceneHour() >= 20;
-  uint16_t ink = night ? UI_INK_NIGHT : UI_INK;
+  drawGuessBackground();
+  uint16_t ink = guessBackgroundPixels ? UI_WHITE :
+                 (sceneHour() < 6 || sceneHour() >= 20 ? UI_INK_NIGHT : UI_INK);
   gfx->setTextColor(ink);
   gfx->setTextSize(3);
   gfx->setCursor(CX - strlen(T(S_CATCH_TITLE)) * 9, 32);
   gfx->print(T(S_CATCH_TITLE));
-  char score[16], rec[16];
+  char score[20], rec[20];
   snprintf(score, sizeof(score), T(S_SCORE_FMT), gameScore);
   snprintf(rec, sizeof(rec), T(S_REC_FMT), pet.catchHi);
   gfx->setTextSize(2);
-  gfx->setCursor(50, 78);
-  gfx->print(score);
-  gfx->setCursor(294, 78);
-  gfx->print(rec);
-  for (int i = 0; i < 3; i++) {
-    if (i < 3 - gameMisses) gfx->fillCircle(180 + i * 28, 104, 6, UI_BAR_BAD);
-    else gfx->drawCircle(180 + i * 28, 104, 6, UI_TRACK);
+  gfx->setCursor(50, 78); gfx->print(score);
+  gfx->setCursor(294, 78); gfx->print(rec);
+  const uint8_t *t = thumbs.get(guessChoices[guessCorrect]);
+  // Center the 4x thumbnail below the E in GUESS and lower its visible feet
+  // onto the bright grass platform. drawThumb uses a 74px alignment cell.
+  if (t) drawThumb(t, 193, 210, 4, true);
+  for (int i = 0; i < 4; i++) {
+    int x = (i & 1) ? 238 : 96;
+    int y = (i & 2) ? 386 : 326;
+    gfx->fillRoundRect(x, y, 132, 54, 12, UI_WHITE);
+    gfx->drawRoundRect(x, y, 132, 54, 12, UI_INK);
+    const char *name = dexName(guessChoices[i]);
+    int len = strlen(name);
+    int textSize = len > 10 ? 1 : 2;
+    gfx->setTextColor(UI_INK);
+    gfx->setTextSize(textSize);
+    gfx->setCursor(x + (132 - len * 6 * textSize) / 2, y + (54 - 8 * textSize) / 2);
+    gfx->print(name);
   }
-  const char *const *icon = catchIcon == 0 ? SPR_ICON_FOOD : (catchIcon == 1 ? SPR_ICON_BERRY_B : SPR_ICON_BERRY_G);
-  gfx->fillCircle(catchX, catchY, 34, UI_WHITE);
-  gfx->drawCircle(catchX, catchY, 36, UI_BAR_WARN);
-  drawMap(icon, 16, catchX - 24, catchY - 24, 3, false);
-  int bw = 280;
-  int fw = (int)((uint32_t)bw * (catchUntil - now) / 20000);
-  if (fw < 0) fw = 0;
-  gfx->fillRoundRect(CX - bw / 2, 362, bw, 16, 5, UI_TRACK);
-  if (fw > 2) gfx->fillRoundRect(CX - bw / 2, 362, fw, 16, 5, UI_BAR_OK);
-  uint32_t ht = millis() - hitTime;
-  if (hitTime && ht < 220) gfx->drawCircle((int)hitX, (int)hitY, 42 + ht / 8, UI_BAR_WARN);
   flushStampedFrame();
 }
 
@@ -2627,7 +2634,7 @@ void renderGame() {
   uint16_t ink = night ? UI_INK_NIGHT : UI_INK;
 
   if (gameMode == 1) {
-    renderCatchGame();
+    renderGuessGame();
     return;
   }
   if (gameMode == 2) {
@@ -3497,7 +3504,7 @@ static const char *const HELP_LINES[LANG_COUNT][HELP_PAGE_COUNT][HELP_LINE_COUNT
   {
     { "Low food = slip-up.", "Play raises joy.", "Bath cleans dirt.", "Petting gives joy/bond.", "High weight slows you.", "Candy cheers but fattens." },
     { "Sleep restores energy.", "Needs decay slower asleep.", "Light toggles sleep.", "Short PWR screen off.", "Power Save light-sleeps.", "No erase keeps saves." },
-    { "Ball: tap the ball.", "Catch: tap icons.", "Memo: repeat sequence.", "Clean: tap stains.", "Type: pick advantage.", "Records and training." },
+    { "Ball: tap the ball.", "Guess: name silhouette.", "Memo: repeat sequence.", "Clean: tap stains.", "Type: pick advantage.", "Records and training." },
     { "Quick: lower damage.", "Enemy dodges less.", "You take less damage.", "Heavy: more damage.", "More risk/counterplay.", "Not always best." },
     { "Dodge avoids damage.", "Success: Counter ready.", "Next attack hits harder.", "Rest heals only 2x.", "Rest also gives Guard.", "Types change damage." },
     { "Pokedex: side swipe.", "Raised and caught count.", "10/25/50/100/151/160/200/251/300/386: frames.", "Profile: choose frame.", "Known detail: species chirp.", "SND ALL: tap pet." },

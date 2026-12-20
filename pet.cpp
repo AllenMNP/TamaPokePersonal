@@ -984,6 +984,22 @@ uint8_t Pet::applyCatchResult(uint8_t score) {
   return gain;
 }
 
+uint8_t Pet::applyGuessResult(uint8_t score) {
+  if (ceremony != CER_NONE || isEgg()) return 0;
+  uint8_t gain = score / 3;
+  if (gain > 12) gain = 12;
+  trSpe = clamp100((int)trSpe + gain);
+  joy = clamp100((int)joy + 4 + (score > 12 ? 20 : score));
+  energy = dropTo(energy, 8 + score / 3, 5);
+  fullness = dropTo(fullness, 4, 5);
+  if (score > catchHi) catchHi = score;
+  if (score >= 5) heartUntil = millis() + HEART_MS;
+  addBond(1);
+  registerCare();
+  save();
+  return gain;
+}
+
 uint8_t Pet::applyMemoResult(uint8_t rounds) {
   if (ceremony != CER_NONE || isEgg()) return 0;
   uint8_t gain = rounds / 2;

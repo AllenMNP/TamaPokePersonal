@@ -146,7 +146,7 @@ public:
   uint16_t lastMilestone = 0;  // hito de racha ya celebrado
   uint16_t gameHi = 0;     // record del minijuego (del jugador)
   uint16_t strHi = 0;      // record de golpes al saco
-  uint16_t catchHi = 0;    // record de capturas del minijuego catch
+  uint16_t catchHi = 0;    // record slot reused by the temporary Guess minigame
   uint16_t memoHi = 0;     // record de rondas del minijuego memo
   uint16_t cleanHi = 0;    // record del minijuego clean
   uint16_t typeHi = 0;     // record del minijuego type match
@@ -190,7 +190,8 @@ public:
     return !isEgg() && (speciesId % 3) == color;  // gusto oculto por especie
   }
   void playResult(uint8_t score);  // recompensa del minijuego (entrena VEL)
-  uint8_t applyCatchResult(uint8_t score);
+  uint8_t applyCatchResult(uint8_t score);  // legacy Catch minigame
+  uint8_t applyGuessResult(uint8_t score);  // updates the same saved record slot
   uint8_t applyMemoResult(uint8_t rounds);
   uint8_t applyCleanResult(uint8_t score);
   uint8_t applyTypeResult(uint8_t score);

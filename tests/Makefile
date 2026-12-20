@@ -6,9 +6,10 @@ BATTLE_TEST_OBJS = build/battle_tests.o build/battle.o
 
 .PHONY: test web-test clean
 
-test: build/pet_tests build/battle_tests web-test
+test: build/pet_tests build/battle_tests build/guess_tests web-test
 	./build/pet_tests
 	./build/battle_tests
+	./build/guess_tests
 
 web-test:
 	node web_serial_tests.mjs
@@ -42,6 +43,9 @@ build/battle_tests.o: battle_tests.cpp ../battle.h | build
 
 build/battle.o: ../battle.cpp ../battle.h | build
 	$(CXX) $(CXXFLAGS) -c ../battle.cpp -o $@
+
+build/guess_tests: guess_tests.cpp ../guess_game.h | build
+	$(CXX) $(CXXFLAGS) guess_tests.cpp -o $@
 
 clean:
 	rm -rf build
