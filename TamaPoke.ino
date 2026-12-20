@@ -5200,16 +5200,38 @@ void drawBattery() {
   }
 }
 
+// Draw a one-pixel charcoal outline around each header glyph. Draw the
+// original text last so its species color/status color stays intact.
+void drawOutlinedHeaderText(const char *text, int x, int y, uint8_t size, uint16_t color) {
+  gfx->setTextSize(size);
+  gfx->setTextColor(C565(35, 35, 35));
+  for (int dy = -1; dy <= 1; dy++) {
+    for (int dx = -1; dx <= 1; dx++) {
+      if (dx == 0 && dy == 0) continue;
+      gfx->setCursor(x + dx, y + dy);
+      gfx->print(text);
+    }
+  }
+  gfx->setTextColor(color);
+  gfx->setCursor(x, y);
+  gfx->print(text);
+}
+
+// Add 10 to each 8-bit channel of an RGB565 color, clamping at white.
+uint16_t brightenHeaderColor(uint16_t color) {
+  int r = min(255, ((color >> 11) & 31) * 255 / 31 + 10);
+  int g = min(255, ((color >> 5) & 63) * 255 / 63 + 10);
+  int b = min(255, (color & 31) * 255 / 31 + 10);
+  return C565(r, g, b);
+}
+
 void drawHeader(const char *name, uint16_t nameColor, const char *msg) {
   drawBattery();
-  gfx->setTextColor(nameColor);
-  gfx->setTextSize(3);
-  gfx->setCursor(CX - strlen(name) * 9, 52);
-  gfx->print(name);
-  gfx->setTextColor(inkColor());
-  gfx->setTextSize(2);
-  gfx->setCursor(CX - strlen(msg) * 6, 90);
-  gfx->print(msg);
+  // Apply the same channel boost to every species' name and to the status.
+  uint16_t lighterName = brightenHeaderColor(lerp565(nameColor, UI_WHITE, 2, 5));
+  uint16_t statusFill = brightenHeaderColor(C565(0xf2, 0xf0, 0xe8));
+  drawOutlinedHeaderText(name, CX - strlen(name) * 9, 52, 3, lighterName);
+  drawOutlinedHeaderText(msg, CX - strlen(msg) * 6, 90, 2, statusFill);
 }
 
 // animacion de la ceremonia (10s): despedida = reverencia con corazones y se
