@@ -28,6 +28,7 @@
 #include "sdmon.h"
 #include "guess_game.h"
 #include "rps_game.h"
+#include "rps_sprite.h"
 #include "rtcbat.h"
 #include "i18n.h"
 #include "audio.h"
@@ -70,6 +71,8 @@ PmdMon pmd;         // sprite PMD multi-accion (pantalla principal)
 PmdMon evoPmd;      // forma anterior, solo durante el parpadeo de evolucion
 PmdMon wildPmd;     // rival salvaje en la pantalla de combate
 PmdMon rpsPmd;      // optional opponent in RPS (fallback: player's sprite)
+RpsBounds rpsPlayerBounds[PMD_NACTS], rpsOpponentBounds[PMD_NACTS];
+uint8_t rpsPlayerScale = 3, rpsOpponentScale = 3;
 int16_t monFor = -2;
 bool monShinyFor = false;
 
@@ -222,6 +225,9 @@ uint32_t pmdActTotalMs(const PmdAct &a);
 void flushStampedFrame();
 void drawPmdActM(PmdMon &m, uint8_t actId, int cx, int groundY, uint32_t t,
                  bool loop, bool sil, uint8_t maxS, bool flipX = false);
+void drawRpsAction(PmdMon &m, const RpsBounds *bounds, uint8_t scale, uint8_t act,
+                   int cx, uint32_t t, bool loop, bool flip);
+void cacheRpsBounds(PmdMon &m, RpsBounds *bounds, uint8_t &scale);
 void startBattleWith(int16_t forcedDex, uint8_t forcedLevel, int8_t forcedShiny = -1);
 void startBattle();
 
@@ -1973,6 +1979,8 @@ void startRpsGame() {
     rpsOpponentDex = rpsOpponentDex % DEX_COUNT + 1;
   // Failure to load is fine: the right side mirrors the player's species.
   rpsPmd.load(rpsOpponentDex);
+  cacheRpsBounds(pmd, rpsPlayerBounds, rpsPlayerScale);
+  cacheRpsBounds(rpsPmd.loaded ? rpsPmd : pmd, rpsOpponentBounds, rpsOpponentScale);
   sfxPlay(SFX_GAME_START);
 }
 
@@ -2584,7 +2592,8 @@ void renderRpsGame() {
   gfx->setCursor(CX - strlen(score) * 6, 74); gfx->print(score);
   // Loop side-facing Walk between rounds. Use packed directional Attack/Hurt
   // during the round when available; otherwise lunge/recoil with Walk.
-  PmdMon &opponent = rpsPmd.loaded ? rpsPmd : pmd;
+  PmdMon &player = pmd;
+  PmdMon &opponent = rpsPmd.loaded ? rpsPmd : player;
   uint32_t elapsed = rpsAnimationUntil ? now - rpsAnimationStart : 0;
   bool leftAttacks = rpsAnimationUntil && rpsLastOutcome >= 0;
   bool rightAttacks = rpsAnimationUntil && rpsLastOutcome <= 0;
@@ -2592,27 +2601,27 @@ void renderRpsGame() {
                                      elapsed < 900 ? (int)((900 - elapsed) * 18 / 380) : 0) : 0;
   int leftX = 140 + (leftAttacks ? motion : rpsAnimationUntil ? -motion / 2 : 0);
   int rightX = 326 - (rightAttacks ? motion : rpsAnimationUntil ? -motion / 2 : 0);
-  if (pmd.loaded) {
-    uint8_t act = pmd.has(PMD_WALKR) ? PMD_WALKR : pmd.has(PMD_WALKL) ? PMD_WALKL : PMD_IDLE;
+  if (player.loaded) {
+    uint8_t act = player.has(PMD_WALKR) ? PMD_WALKR : player.has(PMD_WALKL) ? PMD_WALKL : PMD_IDLE;
     bool flip = act == PMD_WALKL;
     bool sideAction = false;
     if (rpsAnimationUntil) {
       uint8_t side = leftAttacks ? PMD_ATTACK_R : PMD_HURT_R;
-      if (pmd.has(side)) { act = side; flip = false; sideAction = true; }
-      else if (pmd.has(leftAttacks ? PMD_ATTACK_L : PMD_HURT_L)) {
+      if (player.has(side)) { act = side; flip = false; sideAction = true; }
+      else if (player.has(leftAttacks ? PMD_ATTACK_L : PMD_HURT_L)) {
         act = leftAttacks ? PMD_ATTACK_L : PMD_HURT_L;
         flip = true; sideAction = true;
       }
     }
-    drawPmdActM(pmd, act, leftX, 296,
-                rpsAnimationUntil ? ((sideAction || leftAttacks) ? elapsed : 0) : now,
-                !rpsAnimationUntil || (!sideAction && leftAttacks), false, 3, flip);
+    drawRpsAction(player, rpsPlayerBounds, rpsPlayerScale, act, leftX,
+                  rpsAnimationUntil ? ((sideAction || leftAttacks) ? elapsed : 0) : now,
+                  !rpsAnimationUntil || (!sideAction && leftAttacks), flip);
   } else {
     const uint8_t *thumb = thumbs.get(pet.speciesId);
     if (thumb) drawThumb(thumb, 92, 172, 3, false);
     else {
       int fi = flashIdxForDex(pet.speciesId);
-      if (fi < 0) fi = 0;  // stock flash sprite if no SD art at all
+      if (fi < 0) fi = 0;
       drawMap(SPECIES[fi].sprite, SPRITE_H, 108, 202, 2, false);
     }
   }
@@ -2628,11 +2637,12 @@ void renderRpsGame() {
         flip = true; sideAction = true;
       }
     }
-    drawPmdActM(opponent, act, rightX, 296,
-                rpsAnimationUntil ? ((sideAction || rightAttacks) ? elapsed : 0) : now,
-                !rpsAnimationUntil || (!sideAction && rightAttacks), false, 3, flip);
+    drawRpsAction(opponent, rpsOpponentBounds, rpsOpponentScale, act, rightX,
+                  rpsAnimationUntil ? ((sideAction || rightAttacks) ? elapsed : 0) : now,
+                  !rpsAnimationUntil || (!sideAction && rightAttacks), flip);
   } else {
-    const uint8_t *thumb = thumbs.get(pet.speciesId);
+    const uint8_t *thumb = thumbs.get(rpsOpponentDex);
+    if (!thumb) thumb = thumbs.get(pet.speciesId);
     if (thumb) drawThumb(thumb, 278, 172, 3, false);
     else {
       int fi = flashIdxForDex(pet.speciesId);
@@ -2643,8 +2653,13 @@ void renderRpsGame() {
   if (gameOverUntil) {
     gfx->fillRoundRect(98, 316, 270, 52, 10, UI_WHITE);
     gfx->setTextSize(2); gfx->setTextColor(UI_INK);
-    gfx->setCursor(148, 334); gfx->print("FINAL SCORE");
-    if (deadlineReached(now, gameOverUntil)) { gameOpen = false; rpsPmd.unload(); }
+    const char *result = rpsPlayerWins > rpsOpponentWins ? "YOU WIN" : "YOU LOSE";
+    gfx->setCursor(98 + (270 - (int)strlen(result) * 12) / 2, 334);
+    gfx->print(result);
+    if (deadlineReached(now, gameOverUntil)) {
+      gameOpen = false;
+      rpsPmd.unload();
+    }
   } else if (rpsAnimationUntil) {
     gfx->fillRoundRect(138, 325, 190, 28, 9, UI_WHITE);
     gfx->setTextColor(UI_INK); gfx->setTextSize(2);
@@ -5749,6 +5764,40 @@ void drawPmdActM(PmdMon &m, uint8_t actId, int cx, int groundY, uint32_t t, bool
 }
 void drawPmdAct(uint8_t actId, int cx, int groundY, uint32_t t, bool loop, bool sil, uint8_t maxS) {
   drawPmdActM(pmd, actId, cx, groundY, t, loop, sil, maxS);
+}
+
+// RPS uses a single scale for all actions of one species, determined by
+// visible pixels rather than the often much larger transparent Attack canvas.
+void cacheRpsBounds(PmdMon &m, RpsBounds *bounds, uint8_t &scale) {
+  uint8_t maxW = 0, maxH = 0;
+  for (uint8_t act : { PMD_WALKL, PMD_WALKR, PMD_IDLE,
+                       PMD_ATTACK_L, PMD_ATTACK_R, PMD_HURT_L, PMD_HURT_R }) {
+    const PmdAct &a = m.acts[act];
+    bounds[act] = rpsVisibleBounds(a.data, a.w, a.h, a.frames);
+    if (bounds[act].valid) {
+      if (bounds[act].width() > maxW) maxW = bounds[act].width();
+      uint8_t height = bounds[act].bottom - bounds[act].top + 1;
+      if (height > maxH) maxH = height;
+    }
+  }
+  scale = rpsConsistentScale(maxW, maxH);
+}
+
+void drawRpsAction(PmdMon &m, const RpsBounds *bounds, uint8_t scale, uint8_t act,
+                   int cx, uint32_t t, bool loop, bool flip) {
+  if (!m.has(act) || !bounds[act].valid) return;
+  const PmdAct &a = m.acts[act];
+  const RpsBounds &b = bounds[act];
+  const uint8_t *frame = a.data + (uint32_t)pmdFrameAt(a, t, loop) * a.w * a.h;
+  // Anchor the bottom of visible art at the same ground position every time.
+  int x0 = cx - (b.left + b.right + 1) * scale / 2;
+  int y0 = 296 - (b.bottom + 1) * scale;
+  for (uint8_t row = 0; row < a.h; row++) for (uint8_t col = 0; col < a.w; col++) {
+    uint8_t idx = frame[(uint32_t)row * a.w + col];
+    if (idx == 0xFF) continue;
+    int px = flip ? (b.left + b.right - col) : col;
+    gfx->fillRect(x0 + px * scale, y0 + row * scale, scale, scale, m.pal[idx]);
+  }
 }
 
 // elige el siguiente capricho del bicho cuando esta contento
