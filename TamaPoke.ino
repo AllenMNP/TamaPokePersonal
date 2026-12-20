@@ -29,6 +29,7 @@
 #include "guess_game.h"
 #include "rps_game.h"
 #include "rps_sprite.h"
+#include "recall_game.h"
 #include "rtcbat.h"
 #include "i18n.h"
 #include "audio.h"
@@ -164,6 +165,13 @@ uint8_t typeEnemy = TYPE_GRASS;
 uint8_t typeChoice[3] = { TYPE_FIRE, TYPE_WATER, TYPE_GRASS };
 uint8_t typeCorrect = 0;
 uint32_t typeUntil = 0;
+uint8_t recallUsedDex[DEX_BITMAP_BYTES] = {};
+uint8_t recallType1 = TYPE_NONE, recallType2 = TYPE_NONE;
+char recallInput[20] = {};
+uint8_t recallLength = 0;
+int16_t recallExamples[3] = {};
+uint8_t recallExampleCount = 0;
+uint32_t recallHintsUntil = 0;
 
 // saco de entrenamiento (entrena la fuerza)
 bool sackOpen = false;
@@ -1090,9 +1098,9 @@ bool mainScreenReadyForShake();
 void maybeOfferMorning(uint32_t now);
 uint32_t pmdActTotalMs(const PmdAct &a);
 void startRpsGame();
-void startTypeGame();
+void startRecallGame();
 void rpsTap(int16_t x, int16_t y);
-void typeTap(int16_t x, int16_t y);
+void recallTap(int16_t x, int16_t y);
 void expeditionCardTap(int16_t x, int16_t y);
 uint32_t expeditionNowEpoch();
 bool expeditionHudVisible();
@@ -1224,7 +1232,7 @@ void startGameMenuChoice(uint8_t idx) {
   switch (GAME_MENU_TILES[idx].game) {
     case 0: startGame(); break;
     case 1: startGuessGame(); break;
-    case 2: startMemoGame(); break;
+    case 2: startRecallGame(); break;
     case 3: startRpsGame(); break;
     case 4: startTypeGame(); break;
   }
@@ -2017,6 +2025,104 @@ void nextTypeQuestion() {
   typeUntil = millis() + 4200;
 }
 
+// Choose a typing with at least one unused species, uniformly across the
+// remaining type categories rather than biasing toward common types.
+bool nextRecallQuestion() {
+  uint16_t eligibleTypes = 0;
+  for (int16_t d = 1; d <= DEX_COUNT; ++d) {
+    const DexEntry &candidate = DEX_TBL[d];
+    if (recallUsed(recallUsedDex, d) || !recallNameEligible(candidate.name)) continue;
+    bool earlier = false;
+    for (int16_t previous = 1; previous < d; ++previous) {
+      if (!recallUsed(recallUsedDex, previous) && recallNameEligible(DEX_TBL[previous].name) &&
+          recallTypeMatches(DEX_TBL[previous].type1, DEX_TBL[previous].type2,
+                            candidate.type1, candidate.type2)) { earlier = true; break; }
+    }
+    if (earlier) continue;
+    ++eligibleTypes;
+    if (random(eligibleTypes) == 0) {
+      recallType1 = candidate.type1;
+      recallType2 = candidate.type2;
+    }
+  }
+  recallLength = 0;
+  recallInput[0] = 0;
+  return eligibleTypes > 0;
+}
+
+void finishRecallGame(bool wrong = true) {
+  recallExampleCount = 0;
+  uint16_t seen = 0;
+  for (int16_t d = 1; d <= DEX_COUNT; ++d) {
+    const DexEntry &entry = DEX_TBL[d];
+    if (!recallNameEligible(entry.name) ||
+        !recallTypeMatches(entry.type1, entry.type2, recallType1, recallType2)) continue;
+    ++seen;
+    if (recallExampleCount < 3) recallExamples[recallExampleCount++] = d;
+    else {
+      uint16_t slot = random(seen);
+      if (slot < 3) recallExamples[slot] = d;
+    }
+  }
+  recallHintsUntil = millis() + 4000;
+  gameOverUntil = recallHintsUntil + 4000;
+  sfxPlay(wrong ? SFX_MINIGAME_BAD : SFX_LEVEL);
+}
+
+void startRecallGame() {
+  if (pet.isEgg() || pet.sleeping || pet.ceremony) return;
+  gameMenuOpen = false;
+  gameOpen = true;
+  gameMode = 2;
+  gameOverUntil = recallHintsUntil = 0;
+  gameScore = 0;
+  memset(recallUsedDex, 0, sizeof(recallUsedDex));
+  nextRecallQuestion();
+  sfxPlay(SFX_GAME_START);
+}
+
+void recallTap(int16_t x, int16_t y) {
+  if (gameOverUntil) return;
+  if (y < 64) { gameOpen = false; sfxPlay(SFX_TAP); return; }
+  const int col = (x - 95) / 46, row = (y - 124) / 42;
+  if (x < 95 || y < 124 || col < 0 || col >= 6 || row < 0 || row >= 6 ||
+      y >= 124 + row * 42 + 38) return;
+  // Row five: SPACE spans columns 4-5; bottom row: DEL and OK span three each.
+  int index;
+  if (row == 5) {
+    if (x >= 95 && x < 229) index = 29; // DEL
+    else if (x >= 233 && x < 367) index = 30; // OK
+    else return;
+  } else if (row == 4 && x >= 279 && x < 367) {
+    index = 28; // SPACE
+  } else {
+    if (x >= 95 + col * 46 + 42) return;
+    index = row * 6 + col;
+    if (index >= 28) return;
+  }
+  static const char keys[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ.-";
+  if (index == 29) {
+    if (recallLength) recallInput[--recallLength] = 0;
+  } else if (index == 30) {
+    int16_t match = 0;
+    for (int16_t d = 1; d <= DEX_COUNT; ++d)
+      if (recallNameEquals(recallInput, DEX_TBL[d].name)) { match = d; break; }
+    if (match && recallNameEligible(DEX_TBL[match].name) && !recallUsed(recallUsedDex, match) &&
+        recallTypeMatches(DEX_TBL[match].type1, DEX_TBL[match].type2, recallType1, recallType2)) {
+      recallMarkUsed(recallUsedDex, match);
+      if (gameScore < 255) ++gameScore;
+      sfxPlay(SFX_MINIGAME_OK);
+      if (gameScore == 255 || !nextRecallQuestion()) {
+        // Completed the available set; show examples for the last typing.
+        finishRecallGame(false);
+      }
+    } else finishRecallGame();
+  } else if (recallLength < sizeof(recallInput) - 1) {
+    recallInput[recallLength++] = index == 28 ? ' ' : keys[index];
+    recallInput[recallLength] = 0;
+  }
+}
+
 void startTypeGame() {
   if (pet.isEgg() || pet.sleeping || pet.ceremony) return;
   gameMenuOpen = false;
@@ -2053,7 +2159,7 @@ void gameTap(int16_t x, int16_t y) {
     return;
   }
   if (gameMode == 2) {
-    memoTap(x, y);
+    recallTap(x, y);
     return;
   }
   if (gameMode == 3) {
@@ -2729,6 +2835,82 @@ void renderCleanGame() {
   flushStampedFrame();
 }
 
+void renderRecallGame() {
+  uint32_t now = millis();
+  gfx->fillScreen(UI_BG_DAY);
+  gfx->setTextColor(UI_INK);
+  gfx->setTextSize(3);
+  gfx->setCursor(CX - 54, 22); gfx->print("RECALL");
+  if (gameOverUntil) {
+    if (deadlineReached(now, gameOverUntil)) { gameOpen = false; return; }
+    if (deadlineActive(now, recallHintsUntil)) {
+      char typing[32];
+      snprintf(typing, sizeof(typing), "%s%s%s", recallTypeName(recallType1),
+               recallType2 == TYPE_NONE ? "" : "/", recallType2 == TYPE_NONE ? "" : recallTypeName(recallType2));
+      int typeSize = strlen(typing) > 17 ? 1 : 2;
+      gfx->setTextSize(typeSize);
+      gfx->setCursor(CX - strlen(typing) * 3 * typeSize, 65); gfx->print(typing);
+      // Lower the rows slightly and align the visible bodies (not the padded
+      // thumbnail canvases) with the 2x names beside them.
+      for (uint8_t i = 0; i < recallExampleCount; ++i) {
+        int y = 103 + i * 115;
+        const uint8_t *thumb = thumbs.get(recallExamples[i]);
+        if (thumb) drawThumb(thumb, 123, y + 18, 3, false);
+        const char *name = DEX_TBL[recallExamples[i]].name;
+        gfx->setTextSize(2);
+        gfx->setCursor(224, y + 30);
+        gfx->print(name);
+      }
+    } else {
+      char finalScore[24];
+      snprintf(finalScore, sizeof(finalScore), "SCORE: %u", gameScore);
+      gfx->setTextSize(3);
+      gfx->setCursor(CX - strlen(finalScore) * 9, 198); gfx->print(finalScore);
+    }
+    flushStampedFrame();
+    return;
+  }
+  char typing[32];
+  snprintf(typing, sizeof(typing), "%s%s%s", recallTypeName(recallType1),
+           recallType2 == TYPE_NONE ? "" : "/", recallType2 == TYPE_NONE ? "" : recallTypeName(recallType2));
+  int typeSize = strlen(typing) > 17 ? 1 : 2;
+  gfx->setTextSize(typeSize);
+  gfx->setCursor(CX - strlen(typing) * 3 * typeSize, 59); gfx->print(typing);
+  char score[18];
+  snprintf(score, sizeof(score), "SCORE: %u", gameScore);
+  gfx->setTextSize(1);
+  gfx->setCursor(CX - strlen(score) * 3, 80); gfx->print(score);
+  gfx->fillRoundRect(95, 94, 276, 28, 8, UI_WHITE);
+  gfx->drawRoundRect(95, 94, 276, 28, 8, UI_INK);
+  gfx->setTextSize(2); gfx->setCursor(103, 101);
+  gfx->print(recallLength ? recallInput : "_");
+  static const char keys[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ.-";
+  for (int i = 0; i < 28; i++) {
+    int x = 95 + (i % 6) * 46, y = 124 + (i / 6) * 42;
+    gfx->fillRoundRect(x, y, 42, 38, 7, UI_WHITE);
+    gfx->drawRoundRect(x, y, 42, 38, 7, UI_INK);
+    gfx->setTextColor(UI_INK); gfx->setTextSize(2);
+    gfx->setCursor(x + 15, y + 12);
+    gfx->print(keys[i]);
+  }
+  // SPACE fills the two remaining slots on the fifth row.
+  gfx->fillRoundRect(279, 292, 88, 38, 7, UI_WHITE);
+  gfx->drawRoundRect(279, 292, 88, 38, 7, UI_INK);
+  gfx->setTextColor(UI_INK); gfx->setTextSize(2);
+  gfx->setCursor(279 + (88 - 5 * 12) / 2, 303);
+  gfx->print("SPACE");
+  for (int i = 0; i < 2; i++) {
+    int x = 95 + i * 138, y = 334;
+    const char *label = i == 0 ? "DEL" : "OK";
+    gfx->fillRoundRect(x, y, 134, 38, 7, UI_BAR_WARN);
+    gfx->drawRoundRect(x, y, 134, 38, 7, UI_INK);
+    gfx->setTextColor(UI_INK); gfx->setTextSize(2);
+    gfx->setCursor(x + (134 - (int)strlen(label) * 12) / 2, y + 11);
+    gfx->print(label);
+  }
+  flushStampedFrame();
+}
+
 void renderTypeGame() {
   uint32_t now = millis();
   if (gameOverUntil) {
@@ -2802,7 +2984,7 @@ void renderGame() {
     return;
   }
   if (gameMode == 2) {
-    renderMemoGame();
+    renderRecallGame();
     return;
   }
   if (gameMode == 3) {
@@ -3668,7 +3850,7 @@ static const char *const HELP_LINES[LANG_COUNT][HELP_PAGE_COUNT][HELP_LINE_COUNT
   {
     { "Low food = slip-up.", "Play raises joy.", "Bath cleans dirt.", "Petting gives joy/bond.", "High weight slows you.", "Candy cheers but fattens." },
     { "Sleep restores energy.", "Needs decay slower asleep.", "Light toggles sleep.", "Short PWR screen off.", "Power Save light-sleeps.", "No erase keeps saves." },
-    { "Ball: tap the ball.", "Guess: name silhouette.", "Memo: repeat sequence.", "RPS: first to two wins.", "Type: pick advantage.", "Records and training." },
+    { "Ball: tap the ball.", "Guess: name silhouette.", "Recall: exact types.", "RPS: first to two wins.", "Type: pick advantage.", "No repeated answers." },
     { "Quick: lower damage.", "Enemy dodges less.", "You take less damage.", "Heavy: more damage.", "More risk/counterplay.", "Not always best." },
     { "Dodge avoids damage.", "Success: Counter ready.", "Next attack hits harder.", "Rest heals only 2x.", "Rest also gives Guard.", "Types change damage." },
     { "Pokedex: side swipe.", "Raised and caught count.", "10/25/50/100/151/160/200/251/300/386: frames.", "Profile: choose frame.", "Known detail: species chirp.", "SND ALL: tap pet." },
@@ -4222,7 +4404,7 @@ void renderCardPersonality() {
   gfx->print(T(S_RECORDS));
   drawPersonalityRecord(52, 294, T(S_GAME_BALL), pet.gameHi, UI_BAR_OK);
   drawPersonalityRecord(178, 294, T(S_GAME_CATCH), pet.catchHi, UI_BAR_WARN);
-  drawPersonalityRecord(304, 294, T(S_GAME_MEMO), pet.memoHi, 0x4C98);
+  // Recall has no record; the old Memo record remains in saves but is hidden.
   // RPS has no high score; the old Clean record remains in saves but is hidden.
   drawPersonalityRecord(178, 334, T(S_GAME_TYPE), pet.typeHi, 0xF3B7);
   drawPersonalityRecord(304, 334, T(S_BATTLE), pet.bestBattleStreak, UI_BAR_BAD);
