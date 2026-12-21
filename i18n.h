@@ -9,7 +9,7 @@ enum Lang : uint8_t { LANG_ES = 0, LANG_EN, LANG_FR, LANG_DE, LANG_IT, LANG_PT, 
 extern Lang gLang;  // idioma activo (definido en i18n.cpp)
 
 // IDs de cadena. El orden debe coincidir con la tabla STRINGS de i18n.cpp.
-enum StrId : uint8_t {
+enum StrId : uint16_t {
   // estado del bicho (statusMsg)
   S_EVOLVING, S_EATING, S_LIKES, S_HUNGRY, S_NEEDS_BATH,
   S_EXHAUSTED, S_SAD, S_CHUBBY, S_IS_SHINY, S_HAPPY,
@@ -95,7 +95,9 @@ enum StrId : uint8_t {
   S_EXP_WALK_PROGRESS, S_EXP_WALK_EARNED,
   S_EVO_NEED_BOND,
   S_PROFILE_LEVEL, S_PROFILE_AGE, S_PROFILE_BACK,
-  S_NAV_TITLE, S_SHOP, S_GATHER, S_CURRENCY, S_SHOP_ORAN, S_COMING_SOON,
+  S_NAV_TITLE, S_SHOP, S_GATHER, S_CURRENCY, S_SHOP_ORAN, S_COMING_SOON, S_COOK,
+  S_GRASSLANDS, S_PECHA_BERRY, S_CHERI_BERRY,
+  S_ISLAND_BEACH, S_ISLAND_CANYON, S_ISLAND_CITY, S_ISLAND_LAKE, S_ISLAND_SNOW, S_ISLAND_MOUNTAIN,
   STR_COUNT
 };
 

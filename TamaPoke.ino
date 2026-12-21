@@ -20,6 +20,7 @@
 #include "species.h"
 #include "oran_icon.h"
 #include "mart_scene.h"
+#include "island_icons.h"
 #include "pokeball_icon.h"
 #include "sleep_icon.h"
 #include "bath_icon.h"
@@ -140,8 +141,18 @@ uint32_t nextAmbientSoundAt = 0;
 // minijuego "toques": mantener la pokeball en el aire
 bool gameOpen = false;
 bool gameMenuOpen = false;
-bool navOpen = false, shopOpen = false;
+bool navOpen = false, shopOpen = false, gatherOpen = false;
+uint8_t gatherIsland = 0;    // selection only; gathering does not change inventory yet
 bool navDirty = true;
+// Scroll only the list between the title and BACK button.
+#define NAV_TOP 104
+#define NAV_BOTTOM 383
+#define NAV_STEP 82
+#define NAV_TILE_H 62
+#define NAV_COUNT 5
+#define NAV_MAX_SCROLL (NAV_COUNT * NAV_STEP - 20 - (NAV_BOTTOM - NAV_TOP))
+int16_t navScroll = 0, navDragScroll = 0;
+bool navDragged = false;
 uint8_t gameMode = 0;  // 0 ball, 1 guess, 2 memo, 3 RPS, 4 type
 uint32_t gameOverUntil = 0;
 float ballX, ballY, ballVX, ballVY, gamePetX;
@@ -243,6 +254,7 @@ void renderSwipeProfilePages();
 void drawProfileBackButton();
 void drawNavPage();
 void drawShopPage();
+void drawGatherPage();
 void drawPmdActM(PmdMon &m, uint8_t actId, int cx, int groundY, uint32_t t,
                  bool loop, bool sil, uint8_t maxS, bool flipX = false);
 void drawRpsAction(PmdMon &m, const RpsBounds *bounds, uint8_t scale, uint8_t act,
@@ -378,6 +390,7 @@ const char *screenName() {
   if (clockOpen) return "settings";
   if (cardOpen) return "card";
   if (profileOpen) return "profile";
+  if (gatherOpen) return "gather";
   if (shopOpen) return "shop";
   if (navOpen) return "navigation";
   if (gameMenuOpen) return "game-menu";
@@ -393,7 +406,7 @@ bool staticScreenClean() {
   if (clockOpen) return !clockDirty;
   if (cardOpen) return !cardDirty;
   if (gameMenuOpen) return !gameMenuDirty;
-  if (navOpen) return !navDirty;
+  if (navOpen || gatherOpen) return !navDirty;
   if (shopOpen) return false;  // partner's idle sprite animates
   return false;
 }
@@ -486,7 +499,7 @@ void ensureMon() {
 bool mainScreenReadyForAmbientSound() {
   if (audioMode() != SOUND_FULL || screenOff || dimStage > 0) return false;
   if (pet.awaitingStarter() || pet.isEgg() || pet.sleeping || pet.ceremony) return false;
-  if (battleOpen || gameOpen || gameMenuOpen || navOpen || shopOpen || profileOpen || sackOpen || cardOpen || galleryOpen || kbOpen || clockOpen || helpOpen) return false;
+  if (battleOpen || gameOpen || gameMenuOpen || navOpen || shopOpen || gatherOpen || profileOpen || sackOpen || cardOpen || galleryOpen || kbOpen || clockOpen || helpOpen) return false;
   if (feedMenuUntil || confirmUntil || choiceKind || bathUntil || wildPromptUntil || petEventUntil) return false;
   if (pet.evolving() || pet.wantEvolveButton() || pet.canRunawayNow() || pet.wantFarewellButton()) return false;
   return true;
@@ -510,7 +523,8 @@ uint16_t renderIntervalMs() {
   if (gameOpen || sackOpen) return 115;
   if (profileOpen) return powerSave ? 350 : 160;
   if (shopOpen) return powerSave ? 350 : 190;
-  if (galleryOpen || cardOpen || kbOpen || clockOpen || helpOpen || gameMenuOpen || navOpen) return powerSave ? 650 : 320;
+  if (navOpen) return powerSave ? 120 : 60;
+  if (galleryOpen || cardOpen || kbOpen || clockOpen || helpOpen || gameMenuOpen || gatherOpen) return powerSave ? 650 : 320;
   if (!powerSave) return 100;
   if (dimStage >= 2) return 650;
   if (dimStage >= 1) return 350;
@@ -525,7 +539,7 @@ bool lightSleepAllowed(uint32_t now) {
   if (gameOpen || sackOpen || battleOpen || bathUntil) return false;
   if (pet.awaitingStarter() || feedMenuUntil || confirmUntil || choiceKind || wildPromptUntil || petEventUntil) return false;
   if (pet.evolving() || pet.ceremony || pet.eating() || pet.showHeart()) return false;
-  if (galleryOpen || cardOpen || profileOpen || kbOpen || clockOpen || helpOpen || gameMenuOpen || navOpen || shopOpen) return false;
+  if (galleryOpen || cardOpen || profileOpen || kbOpen || clockOpen || helpOpen || gameMenuOpen || navOpen || shopOpen || gatherOpen) return false;
   return true;
 }
 
@@ -1070,6 +1084,7 @@ void handleTouch() {
   }
 
   if (pressed && !wasPressed) {  // empieza el gesto
+    if (navOpen) { navDragScroll = navScroll; navDragged = false; }
     tX0 = tXl = x;
     tY0 = tYl = y;
     tStart = millis();
@@ -1087,6 +1102,12 @@ void handleTouch() {
   } else if (pressed) {  // sigue apoyado
     tXl = x;
     tYl = y;
+    if (navOpen && !swallowGesture && tY0 >= NAV_TOP && tY0 < NAV_BOTTOM &&
+        abs(tYl - tY0) > 10 && abs(tXl - tX0) < 100) {
+      navDragged = true;
+      int scroll = constrain((int)navDragScroll + tY0 - tYl, 0, NAV_MAX_SCROLL);
+      if (scroll != navScroll) { navScroll = scroll; navDirty = true; }
+    }
     // pulsacion larga sin moverse sobre el bicho -> dialogo de soltar
     if (!holdFired && !swallowGesture && !galleryOpen && !cardOpen && !profileOpen && !kbOpen && !clockOpen && !helpOpen && millis() - tStart > 3000 &&
         abs(tXl - tX0) < 30 && abs(tYl - tY0) < 30 && inPetZone(tX0, tY0) &&
@@ -1098,7 +1119,14 @@ void handleTouch() {
     lastInteract = millis();
     int dx = tXl - tX0, dy = tYl - tY0;
     uint32_t dt = millis() - tStart;
-    if (!holdFired && !swallowGesture) {
+    // Also catch fast flicks that produced no intermediate pressed sample.
+    if (navOpen && !swallowGesture && tY0 >= NAV_TOP && tY0 < NAV_BOTTOM &&
+        abs(dy) > 10 && abs(dx) < 100) {
+      navDragged = true;
+      int scroll = constrain((int)navDragScroll - dy, 0, NAV_MAX_SCROLL);
+      if (scroll != navScroll) { navScroll = scroll; navDirty = true; }
+    }
+    if (!holdFired && !swallowGesture && !(navOpen && navDragged)) {
       if (abs(dx) > 80 && abs(dy) < 70 && dt < 1200) onSwipe(dx > 0 ? 1 : -1, tX0, tXl);
       else if (abs(dy) > 80 && abs(dx) < 70 && dt < 800) onSwipeV(dy > 0 ? 1 : -1, tY0);
       else if (dt < 1500 && abs(dx) < 40 && abs(dy) < 40) onTap(tX0, tY0);
@@ -1146,7 +1174,7 @@ void onSwipeV(int dir, int16_t startY) {
   if (pet.awaitingStarter()) return;  // bloqueado durante la eleccion de inicial
   if (wildPromptUntil && deadlineActive(millis(), wildPromptUntil)) return;
   if (wildPromptUntil) wildPromptUntil = 0;
-  if (gameMenuOpen || navOpen || shopOpen) return;
+  if (gameMenuOpen || navOpen || shopOpen || gatherOpen) return;
   if (gameOpen || galleryOpen || kbOpen || sackOpen || battleOpen || pet.ceremony) return;
   if (clockOpen) { clockOpen = false; markUiDirty(); lockTouchBrief(); sfxPlay(SFX_TAP); return; }
   if (cardOpen) {
@@ -1192,7 +1220,7 @@ void onSwipe(int dir, int16_t startX, int16_t endX) {
   if (pet.awaitingStarter()) return;  // bloqueado durante la eleccion de inicial
   if (wildPromptUntil && deadlineActive(millis(), wildPromptUntil)) return;
   if (wildPromptUntil) wildPromptUntil = 0;
-  if (gameMenuOpen || navOpen || shopOpen) return;
+  if (gameMenuOpen || navOpen || shopOpen || gatherOpen) return;
   if (gameOpen || kbOpen || clockOpen || battleOpen) return;
   if (profileOpen) {
     if (dir < 0 && startX >= 300 && profilePage < 2) {
@@ -1237,6 +1265,7 @@ void onSwipe(int dir, int16_t startX, int16_t endX) {
     if (!pet.isEgg() && !pet.sleeping && !pet.ceremony &&
         !confirmUntil && !feedMenuUntil && !choiceKind && !bathUntil && !pet.evolving()) {
       navOpen = true;
+      navScroll = 0;
       navDirty = true;
       lockTouchBrief();
       sfxPlay(SFX_MENU);
@@ -1449,23 +1478,41 @@ void onTap(int16_t x, int16_t y) {
     acceptPetEvent();
     return;
   }
-  if (navOpen || shopOpen) {
+  if (navOpen || shopOpen || gatherOpen) {
     if (x >= 168 && x < 298 && y >= 405 && y < 445) {
-      if (shopOpen) { shopOpen = false; navOpen = true; navDirty = true; }
+      if (shopOpen || gatherOpen) { shopOpen = false; gatherOpen = false; navOpen = true; navDirty = true; }
       else { navOpen = false; markUiDirty(); }
       lockTouchBrief(); sfxPlay(SFX_TAP);
       return;
     }
-    if (navOpen && x >= 88 && x < 378) {
-      if (y >= 112 && y < 174) {
-        navOpen = false; gameMenuOpen = true; gameMenuDirty = true;
-        lockTouchBrief(); sfxPlay(SFX_MENU);
-      } else if (y >= 194 && y < 256) {
-        navOpen = false; shopOpen = true; navDirty = true;
-        lockTouchBrief(); sfxPlay(SFX_MENU);
+    if (gatherOpen && y >= 145 && y < 205) {
+      if (x >= 45 && x < 115) {
+        gatherIsland = (gatherIsland + GATHER_ISLAND_COUNT - 1) % GATHER_ISLAND_COUNT;
+        navDirty = true; lockTouchBrief(); sfxPlay(SFX_MENU);
+      } else if (x >= 351 && x < 421) {
+        gatherIsland = (gatherIsland + 1) % GATHER_ISLAND_COUNT;
+        navDirty = true; lockTouchBrief(); sfxPlay(SFX_MENU);
+      }
+      return;
+    }
+    if (navOpen && x >= 88 && x < 378 && y >= NAV_TOP && y < NAV_BOTTOM) {
+      int itemY = y - NAV_TOP + navScroll;
+      int index = itemY / NAV_STEP;
+      if (index < NAV_COUNT && itemY % NAV_STEP < NAV_TILE_H) {
+        if (index == 1) { // Play
+          navOpen = false; gameMenuOpen = true; gameMenuDirty = true;
+          lockTouchBrief(); sfxPlay(SFX_MENU);
+        } else if (index == 3 || index == 4) { // Shop or Gather
+          navOpen = false;
+          shopOpen = index == 3;
+          gatherOpen = index == 4;
+          if (gatherOpen) gatherIsland = 0;
+          navDirty = true;
+          lockTouchBrief(); sfxPlay(SFX_MENU);
+        }
       }
     }
-    return; // Gather and shop listings are display-only for now.
+    return; // Inventory, Cook, berry cards and Gather action are display-only.
   }
   if (gameMenuOpen) {
     if (x >= 168 && x < 298 && y >= 405 && y < 445) {
@@ -1823,6 +1870,7 @@ void render() {
     return;
   }
   if (shopOpen) { drawShopPage(); return; }
+  if (gatherOpen) { drawGatherPage(); return; }
   if (navOpen) { drawNavPage(); return; }
   if (gameMenuOpen) {
     drawGameMenu();
@@ -1964,28 +2012,33 @@ void render() {
 void drawNavPage() {
   navDirty = false;
   gfx->fillScreen(UI_BG_DAY);
-  gfx->setTextColor(UI_INK);
-  gfx->setTextSize(3);
-  const char *title = T(S_NAV_TITLE);
-  gfx->setCursor(CX - (int)strlen(title) * 9, 40);
-  gfx->print(title);
-  const StrId choices[3] = { S_PLAY, S_SHOP, S_GATHER };
-  for (int i = 0; i < 3; i++) {
-    int y = 112 + i * 82;
-    gfx->fillRoundRect(88, y, 290, 62, 14, i == 2 ? UI_TRACK : UI_WHITE);
-    gfx->drawRoundRect(88, y, 290, 62, 14, UI_INK);
+  const StrId choices[NAV_COUNT] = { S_INVENTORY, S_PLAY, S_COOK, S_SHOP, S_GATHER };
+  for (int i = 0; i < NAV_COUNT; i++) {
+    int y = NAV_TOP + i * NAV_STEP - navScroll;
+    if (y >= NAV_BOTTOM || y + NAV_TILE_H <= NAV_TOP) continue;
+    bool ready = (i == 1 || i == 3 || i == 4);
+    gfx->fillRoundRect(88, y, 290, NAV_TILE_H, 14, ready ? UI_WHITE : UI_TRACK);
+    gfx->drawRoundRect(88, y, 290, NAV_TILE_H, 14, UI_INK);
     gfx->setTextColor(UI_INK);
     gfx->setTextSize(2);
     const char *label = T(choices[i]);
-    gfx->setCursor(CX - (int)strlen(label) * 6, i == 2 ? y + 8 : y + 23);
+    gfx->setCursor(CX - (int)strlen(label) * 6, ready ? y + 23 : y + 8);
     gfx->print(label);
-    if (i == 2) {
+    if (!ready) {
       gfx->setTextSize(1);
       const char *soon = T(S_COMING_SOON);
       gfx->setCursor(CX - (int)strlen(soon) * 3, y + 38);
       gfx->print(soon);
     }
   }
+  // Mask the moving content outside the list viewport; title and BACK stay fixed.
+  gfx->fillRect(0, 0, 466, NAV_TOP, UI_BG_DAY);
+  gfx->fillRect(0, NAV_BOTTOM, 466, 466 - NAV_BOTTOM, UI_BG_DAY);
+  gfx->setTextColor(UI_INK);
+  gfx->setTextSize(3);
+  const char *title = T(S_NAV_TITLE);
+  gfx->setCursor(CX - (int)strlen(title) * 9, 40);
+  gfx->print(title);
   drawProfileBackButton();
   flushStampedFrame();
 }
@@ -2035,6 +2088,66 @@ void drawShopPage() {
   gfx->print(title);
   gfx->setCursor(signX + (signW - 24) / 2, signY + 38);
   gfx->print("$0");
+  drawProfileBackButton();
+  flushStampedFrame();
+}
+
+// ---------- island selection preview (no gathering or save mutation yet) ----------
+void drawGatherPage() {
+  navDirty = false;
+  gfx->fillScreen(UI_BG_DAY);
+  gfx->setTextColor(UI_INK);
+  gfx->setTextSize(3);
+  static const StrId islandNames[GATHER_ISLAND_COUNT] = {
+    S_GRASSLANDS, S_ISLAND_BEACH, S_ISLAND_CANYON, S_ISLAND_CITY,
+    S_ISLAND_LAKE, S_ISLAND_SNOW, S_ISLAND_MOUNTAIN
+  };
+  const char *title = T(islandNames[gatherIsland]);
+  int titleSize = strlen(title) > 13 ? 2 : 3;
+  gfx->setTextSize(titleSize);
+  gfx->setCursor(CX - (int)strlen(title) * (titleSize == 3 ? 9 : 6), 42);
+  gfx->print(title);
+
+  // Seven selectable islands. 0 is transparent water removed from each image.
+  gfx->draw16bitRGBBitmapWithTranColor(CX - GATHER_ISLAND_SIZE / 2, 67,
+      const_cast<uint16_t *>(GATHER_ISLAND_PIXELS[gatherIsland]), 0,
+      GATHER_ISLAND_SIZE, GATHER_ISLAND_SIZE);
+  gfx->fillRoundRect(53, 156, 52, 40, 10, UI_WHITE);
+  gfx->drawRoundRect(53, 156, 52, 40, 10, UI_INK);
+  gfx->fillRoundRect(361, 156, 52, 40, 10, UI_WHITE);
+  gfx->drawRoundRect(361, 156, 52, 40, 10, UI_INK);
+  gfx->setTextColor(UI_INK);
+  gfx->setTextSize(3);
+  gfx->setCursor(68, 164); gfx->print("<");
+  gfx->setCursor(376, 164); gfx->print(">");
+
+  // Centered divider button. Until gathering rules exist, do not award items.
+  gfx->fillRoundRect(155, 274, 156, 42, 11, UI_BAR_OK);
+  gfx->drawRoundRect(155, 274, 156, 42, 11, UI_INK);
+  gfx->setTextColor(UI_BG_DAY);
+  gfx->setTextSize(2);
+  const char *gatherLabel = T(S_GATHER);
+  gfx->setCursor(CX - (int)strlen(gatherLabel) * 6, 278);
+  gfx->print(gatherLabel);
+  gfx->setTextSize(1);
+  const char *soon = T(S_COMING_SOON);
+  gfx->setCursor(CX - (int)strlen(soon) * 3, 301);
+  gfx->print(soon);
+
+  const StrId berries[3] = { S_SHOP_ORAN, S_PECHA_BERRY, S_CHERI_BERRY };
+  for (int i = 0; i < 3; i++) {
+    int x = 73 + i * 111;
+    gfx->fillRoundRect(x, 323, 98, 69, 10, UI_WHITE);
+    gfx->drawRoundRect(x, 323, 98, 69, 10, UI_TRACK);
+    if (i == 0) drawButtonIcon48(ORAN_PIXELS, ORAN_PALETTE, x + 25, 325);
+    else if (i == 1) drawButtonIcon48(PECHA_PIXELS, PECHA_PALETTE, x + 25, 325);
+    else drawButtonIcon48(CHERI_PIXELS, CHERI_PALETTE, x + 25, 325);
+    const char *name = T(berries[i]);
+    gfx->setTextColor(UI_INK);
+    gfx->setTextSize(1);
+    gfx->setCursor(x + (98 - (int)strlen(name) * 6) / 2, 375);
+    gfx->print(name);
+  }
   drawProfileBackButton();
   flushStampedFrame();
 }
@@ -3311,7 +3424,7 @@ void scheduleNextWild(uint32_t now) {
 
 bool mainScreenReadyForWild() {
   if (screenOff || pet.awaitingStarter() || pet.isEgg() || pet.sleeping || pet.ceremony) return false;
-  if (battleOpen || gameOpen || gameMenuOpen || navOpen || shopOpen || profileOpen || sackOpen || cardOpen || galleryOpen || kbOpen || clockOpen || helpOpen) return false;
+  if (battleOpen || gameOpen || gameMenuOpen || navOpen || shopOpen || gatherOpen || profileOpen || sackOpen || cardOpen || galleryOpen || kbOpen || clockOpen || helpOpen) return false;
   if (feedMenuUntil || confirmUntil || choiceKind || bathUntil || petEventUntil) return false;
   if (pet.evolving() || pet.wantEvolveButton() || pet.canRunawayNow() || pet.wantFarewellButton()) return false;
   return true;
@@ -3351,7 +3464,7 @@ void scheduleNextPetEvent(uint32_t now) {
 
 bool mainScreenReadyForPetEvent() {
   if (screenOff || pet.awaitingStarter() || pet.isEgg() || pet.sleeping || pet.ceremony) return false;
-  if (battleOpen || gameOpen || gameMenuOpen || navOpen || shopOpen || profileOpen || sackOpen || cardOpen || galleryOpen || kbOpen || clockOpen || helpOpen) return false;
+  if (battleOpen || gameOpen || gameMenuOpen || navOpen || shopOpen || gatherOpen || profileOpen || sackOpen || cardOpen || galleryOpen || kbOpen || clockOpen || helpOpen) return false;
   if (feedMenuUntil || confirmUntil || choiceKind || bathUntil || wildPromptUntil) return false;
   if (pet.evolving() || pet.wantEvolveButton() || pet.canRunawayNow() || pet.wantFarewellButton()) return false;
   return true;
@@ -3401,7 +3514,7 @@ void acceptPetEvent() {
 
 bool mainScreenReadyForShake() {
   if (screenOff || pet.awaitingStarter() || pet.isEgg() || pet.sleeping || pet.ceremony) return false;
-  if (battleOpen || gameOpen || gameMenuOpen || navOpen || shopOpen || profileOpen || sackOpen || galleryOpen || kbOpen || clockOpen || helpOpen) return false;
+  if (battleOpen || gameOpen || gameMenuOpen || navOpen || shopOpen || gatherOpen || profileOpen || sackOpen || galleryOpen || kbOpen || clockOpen || helpOpen) return false;
   if (feedMenuUntil || confirmUntil || choiceKind || bathUntil) return false;
   if (pet.evolving()) return false;
   return true;
@@ -3413,7 +3526,7 @@ void maybeOfferMorning(uint32_t now) {
     return;
   }
   if (screenOff || pet.awaitingStarter() || pet.ceremony) return;
-  if (battleOpen || gameOpen || gameMenuOpen || navOpen || shopOpen || profileOpen || sackOpen || cardOpen || galleryOpen || kbOpen || clockOpen || helpOpen) return;
+  if (battleOpen || gameOpen || gameMenuOpen || navOpen || shopOpen || gatherOpen || profileOpen || sackOpen || cardOpen || galleryOpen || kbOpen || clockOpen || helpOpen) return;
   if (feedMenuUntil || confirmUntil || choiceKind || bathUntil || wildPromptUntil || petEventUntil) return;
   if (currentDayPhase() != 0) return;
   if (!pet.takeMorningGreeting()) return;
