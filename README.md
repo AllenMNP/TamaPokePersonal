@@ -69,7 +69,8 @@ the cadence filter confirms real rhythmic steps. Single bumps are rejected.
 ## Basic controls
 
 - Tap the Pokémon: pet it and play its synthetic chirp in the full sound mode.
-- Swipe sideways: Pokédex/gallery.
+- Swipe left from the right side: Pokémon profile (tap its name to rename). Swipe right to return.
+- Tap the Pokéball button: Pokédex/gallery.
 - Swipe up: Profile, Personality, Daily, Box, Battle, Medals, Progress,
   Expedition and Steps/Trail cards.
 - Swipe down: clock, language, sound, power saving and help.

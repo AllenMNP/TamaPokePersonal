@@ -98,6 +98,7 @@ uint8_t galleryRegion = 0;  // 0 all, 1 Kanto, 2 Johto, 3 Hoenn
 
 bool screenOff = false;       // pulsacion corta del boton PWR
 bool cardOpen = false;        // ficha del bicho (deslizar vertical)
+bool profileOpen = false;     // dedicated profile from right-edge left swipe
 bool bottomPanelVisible = false;  // hidden on boot; swipe up from bottom to reveal
 uint32_t bottomPanelLastTouch = 0;  // touch-only inactivity timer (not ambient game events)
 bool kbOpen = false;          // teclado para renombrar al bicho
@@ -231,6 +232,7 @@ bool mainScreenReadyForShake();
 void maybeOfferMorning(uint32_t now);
 uint32_t pmdActTotalMs(const PmdAct &a);
 void flushStampedFrame();
+void renderSwipeProfile();
 void drawPmdActM(PmdMon &m, uint8_t actId, int cx, int groundY, uint32_t t,
                  bool loop, bool sil, uint8_t maxS, bool flipX = false);
 void drawRpsAction(PmdMon &m, const RpsBounds *bounds, uint8_t scale, uint8_t act,
@@ -364,6 +366,7 @@ const char *screenName() {
   if (helpOpen) return "help";
   if (clockOpen) return "settings";
   if (cardOpen) return "card";
+  if (profileOpen) return "profile";
   if (gameMenuOpen) return "game-menu";
   return screenOff ? "screen-off" : "main";
 }
@@ -490,6 +493,7 @@ uint16_t renderIntervalMs() {
   if (screenOff) return 5000;
   if (battleOpen) return battleResolved ? 320 : 190;
   if (gameOpen || sackOpen) return 115;
+  if (profileOpen) return powerSave ? 350 : 160;
   if (galleryOpen || cardOpen || kbOpen || clockOpen || helpOpen || gameMenuOpen) return powerSave ? 650 : 320;
   if (!powerSave) return 100;
   if (dimStage >= 2) return 650;
@@ -505,7 +509,7 @@ bool lightSleepAllowed(uint32_t now) {
   if (gameOpen || sackOpen || battleOpen || bathUntil) return false;
   if (pet.awaitingStarter() || feedMenuUntil || confirmUntil || choiceKind || wildPromptUntil || petEventUntil) return false;
   if (pet.evolving() || pet.ceremony || pet.eating() || pet.showHeart()) return false;
-  if (galleryOpen || cardOpen || kbOpen || clockOpen || helpOpen || gameMenuOpen) return false;
+  if (galleryOpen || cardOpen || profileOpen || kbOpen || clockOpen || helpOpen || gameMenuOpen) return false;
   return true;
 }
 
@@ -1068,7 +1072,7 @@ void handleTouch() {
     tXl = x;
     tYl = y;
     // pulsacion larga sin moverse sobre el bicho -> dialogo de soltar
-    if (!holdFired && !swallowGesture && !galleryOpen && !cardOpen && !kbOpen && !clockOpen && !helpOpen && millis() - tStart > 3000 &&
+    if (!holdFired && !swallowGesture && !galleryOpen && !cardOpen && !profileOpen && !kbOpen && !clockOpen && !helpOpen && millis() - tStart > 3000 &&
         abs(tXl - tX0) < 30 && abs(tYl - tY0) < 30 && inPetZone(tX0, tY0) &&
         !pet.isEgg() && !confirmUntil && !pet.ceremony) {
       confirmUntil = millis() + 10000;
@@ -1079,7 +1083,7 @@ void handleTouch() {
     int dx = tXl - tX0, dy = tYl - tY0;
     uint32_t dt = millis() - tStart;
     if (!holdFired && !swallowGesture) {
-      if (abs(dx) > 80 && abs(dy) < 70 && dt < 800) onSwipe(dx > 0 ? 1 : -1);
+      if (abs(dx) > 80 && abs(dy) < 70 && dt < 1200) onSwipe(dx > 0 ? 1 : -1, tX0, tXl);
       else if (abs(dy) > 80 && abs(dx) < 70 && dt < 800) onSwipeV(dy > 0 ? 1 : -1, tY0);
       else if (dt < 1500 && abs(dx) < 40 && abs(dy) < 40) onTap(tX0, tY0);
     }
@@ -1112,6 +1116,7 @@ void openStepsCard();
 void drawStepsHud();
 
 void onSwipeV(int dir, int16_t startY) {
+  if (profileOpen) return;
   if (helpOpen) { helpOpen = false; clockOpen = true; clockDirty = true; lockTouchBrief(); sfxPlay(SFX_TAP); return; }
   if (pet.awaitingStarter()) return;  // bloqueado durante la eleccion de inicial
   if (wildPromptUntil && deadlineActive(millis(), wildPromptUntil)) return;
@@ -1152,7 +1157,7 @@ void onSwipeV(int dir, int16_t startY) {
 }
 
 // deslizar: dir +1 = hacia la derecha
-void onSwipe(int dir) {
+void onSwipe(int dir, int16_t startX, int16_t endX) {
   if (helpOpen) {
     if (dir < 0 && helpPage + 1 < HELP_PAGE_COUNT) { helpPage++; helpDirty = true; }
     else if (dir > 0 && helpPage > 0) { helpPage--; helpDirty = true; }
@@ -1164,6 +1169,10 @@ void onSwipe(int dir) {
   if (wildPromptUntil) wildPromptUntil = 0;
   if (gameMenuOpen) return;
   if (gameOpen || kbOpen || clockOpen || battleOpen) return;
+  if (profileOpen) {
+    if (dir > 0) { profileOpen = false; markUiDirty(); lockTouchBrief(); sfxPlay(SFX_TAP); }
+    return;
+  }
   if (cardOpen) {  // dentro de la ficha: cambiar paginas
     int p = (int)cardPage + (dir > 0 ? -1 : 1);  // izquierda avanza
     uint8_t old = cardPage;
@@ -1171,17 +1180,30 @@ void onSwipe(int dir) {
     if (cardPage != old) { expeditionTrainChoiceOpen = false; cardDirty = true; sfxPlay(SFX_MENU); }
     return;
   }
-  if (!galleryOpen) {
-    if (!pet.ceremony && !confirmUntil) {
-      galleryOpen = true;
-      galleryPage = 0;
-      galleryDetail = 0;
-      galleryDirty = true;
+  // A left swipe beginning on the right side opens the Pokemon profile.
+  // The touch controller may not report the extreme edge of the round display;
+  // the swipe distance is already checked in handleTouch().
+  if (!galleryOpen && dir < 0 && startX >= 300) {
+    if (!pet.isEgg() && !pet.ceremony && !confirmUntil && !feedMenuUntil &&
+        !choiceKind && !bathUntil && !pet.evolving()) {
+      profileOpen = true;
       lockTouchBrief();
       sfxPlay(SFX_MENU);
     }
     return;
   }
+  if (!galleryOpen && dir > 0 && startX <= 90 && endX >= 180) {
+    // Left-edge swipe opens Play; Pokédex opens only via the Pokéball button.
+    if (!pet.isEgg() && !pet.sleeping && !pet.ceremony &&
+        !confirmUntil && !feedMenuUntil && !choiceKind && !bathUntil && !pet.evolving()) {
+      gameMenuOpen = true;
+      gameMenuDirty = true;
+      lockTouchBrief();
+      sfxPlay(SFX_MENU);
+    }
+    return;
+  }
+  if (!galleryOpen) return;  // other main-screen horizontal swipes do nothing
   if (galleryDetail) {  // en detalle: volver a la rejilla
     galleryDetail = 0;
     galleryPmd.unload();
@@ -1212,16 +1234,15 @@ struct GameMenuTile {
   uint8_t game;
 };
 
-static const GameMenuTile GAME_MENU_TILES[5] = {
-  { 88, 156, 138, 58, 0 },
-  { 240, 156, 138, 58, 1 },
-  { 88, 226, 138, 58, 2 },
-  { 240, 226, 138, 58, 3 },
-  { 94, 296, 278, 62, 4 },
+static const GameMenuTile GAME_MENU_TILES[4] = {
+  { 88, 100, 290, 54, 1 },  // Guess
+  { 88, 176, 290, 54, 2 },  // Recall
+  { 88, 252, 290, 54, 3 },  // RPS
+  { 88, 328, 290, 54, 4 },  // Type
 };
 
 int8_t gameMenuHit(int16_t x, int16_t y) {
-  for (uint8_t i = 0; i < 5; i++) {
+  for (uint8_t i = 0; i < 4; i++) {
     const GameMenuTile &t = GAME_MENU_TILES[i];
     if (x >= t.x && x <= t.x + t.w && y >= t.y && y <= t.y + t.h) return i;
   }
@@ -1230,7 +1251,6 @@ int8_t gameMenuHit(int16_t x, int16_t y) {
 
 void startGameMenuChoice(uint8_t idx) {
   switch (GAME_MENU_TILES[idx].game) {
-    case 0: startGame(); break;
     case 1: startGuessGame(); break;
     case 2: startRecallGame(); break;
     case 3: startRpsGame(); break;
@@ -1284,6 +1304,16 @@ void onTap(int16_t x, int16_t y) {
     return;
   }
   if (pet.ceremony) return;  // durante la despedida no hay botones
+  if (profileOpen) {
+    if (y >= 32 && y <= 92 && x >= 70 && x <= 396) openKeyboard();
+    else if (x >= 168 && x < 298 && y >= 405 && y < 445) {
+      profileOpen = false;
+      markUiDirty();
+      lockTouchBrief();
+      sfxPlay(SFX_TAP);
+    }
+    return;
+  }
   if (cardOpen) {
     if (cardPage == 0 && inProfilePetPortrait(x, y)) {
       speciesChirpPlay(pet.speciesId, true);
@@ -1367,10 +1397,14 @@ void onTap(int16_t x, int16_t y) {
     return;
   }
   if (gameMenuOpen) {
+    if (x >= 168 && x < 298 && y >= 405 && y < 445) {
+      gameMenuOpen = false;
+      markUiDirty(); lockTouchBrief(); sfxPlay(SFX_TAP);
+      return;
+    }
     int8_t hit = gameMenuHit(x, y);
     if (hit >= 0) { lockTouchBrief(140); startGameMenuChoice((uint8_t)hit); }
-    else { gameMenuOpen = false; markUiDirty(); lockTouchBrief(); sfxPlay(SFX_TAP); }
-    return;
+    return;  // touches outside the page's controls do not dismiss it
   }
   if (wildPromptUntil) {
     if (deadlineActive(millis(), wildPromptUntil)) {
@@ -1486,12 +1520,12 @@ void onTap(int16_t x, int16_t y) {
           sfxPlay(SFX_MENU);
         }
       } else if (i == 1) {
-        if (!pet.sleeping) {
-          gameMenuOpen = true;
-          gameMenuDirty = true;
-          lockTouchBrief();
-          sfxPlay(SFX_MENU);
-        }
+        galleryOpen = true;
+        galleryPage = 0;
+        galleryDetail = 0;
+        galleryDirty = true;
+        lockTouchBrief();
+        sfxPlay(SFX_MENU);
       } else if (i == 2) {
         pet.toggleLight();
       } else {
@@ -1713,6 +1747,14 @@ void render() {
     renderCard();
     return;
   }
+  if (profileOpen) {
+    renderSwipeProfile();
+    return;
+  }
+  if (gameMenuOpen) {
+    drawGameMenu();
+    return;
+  }
   int h = sceneHour();
   gNight = isVisualNight(h, pet.sleeping);
   // drawScene cubre los 466x466 completos: sin fillScreen(NEGRO) previo para
@@ -1775,7 +1817,6 @@ void render() {
     }
     drawCelebration();
     drawPetEvent();
-    if (gameMenuOpen) drawGameMenu();
     if (pet.wantEvolveButton()) drawEvolveButton();        // CTA rojo: evolucionar
     else if (pet.canRunawayNow()) drawRunawayButton();     // CTA sombrio: escapada (abandono)
     else if (pet.wantFarewellButton()) drawFarewellButton();  // CTA dorado: despedida
@@ -1849,24 +1890,34 @@ void render() {
 
 void drawGameMenu() {
   gameMenuDirty = false;
-  gfx->fillRoundRect(78, 112, 310, 266, 18, UI_WHITE);
-  gfx->drawRoundRect(78, 112, 310, 266, 18, UI_INK);
+  gfx->fillScreen(UI_BG_DAY);
   gfx->setTextColor(UI_INK);
   gfx->setTextSize(3);
   const char *title = T(S_PLAY);
-  gfx->setCursor(CX - strlen(title) * 9, 124);
+  gfx->setCursor(CX - strlen(title) * 9, 34);
   gfx->print(title);
-  const char *labels[5] = { T(S_GAME_BALL), T(S_GAME_CATCH), T(S_GAME_MEMO), T(S_GAME_CLEAN), T(S_GAME_TYPE) };
-  uint16_t cols[5] = { UI_BAR_BAD, UI_BAR_WARN, 0x4C98, UI_BAR_OK, 0xF3B7 };
-  for (int i = 0; i < 5; i++) {
+  const char *labels[4] = { T(S_GAME_CATCH), T(S_GAME_MEMO), T(S_GAME_CLEAN), T(S_GAME_TYPE) };
+  uint16_t cols[4] = { UI_BAR_WARN, 0x4C98, UI_BAR_OK, 0xF3B7 };
+  for (int i = 0; i < 4; i++) {
     const GameMenuTile &t = GAME_MENU_TILES[i];
     gfx->fillRoundRect(t.x, t.y, t.w, t.h, 14, cols[i]);
     gfx->drawRoundRect(t.x, t.y, t.w, t.h, 14, UI_INK);
-    gfx->setTextColor(i == 1 ? UI_INK : UI_BG_DAY);
+    gfx->setTextColor(i == 0 ? UI_INK : UI_BG_DAY);
     gfx->setTextSize(2);
     gfx->setCursor(t.x + (t.w - (int)strlen(labels[i]) * 12) / 2, t.y + (t.h - 16) / 2);
     gfx->print(labels[i]);
   }
+  gfx->fillRoundRect(168, 405, 130, 40, 10, UI_WHITE);
+  gfx->drawRoundRect(168, 405, 130, 40, 10, UI_INK);
+  gfx->setTextColor(UI_INK);
+  gfx->setTextSize(2);
+  static const char *const backLabels[LANG_COUNT] = {
+    "VOLVER", "BACK", "RETOUR", "ZURUECK", "INDIETRO", "VOLTAR"
+  };
+  const char *backLabel = backLabels[gLang];
+  gfx->setCursor(168 + (130 - (int)strlen(backLabel) * 12) / 2, 417);
+  gfx->print(backLabel);
+  flushStampedFrame();
 }
 
 void startGame() {
@@ -5193,6 +5244,100 @@ void expeditionCardTap(int16_t x, int16_t y) {
     sfxPlay(SFX_ITEM_USE);
     lockTouchBrief();
   }
+}
+
+// Pokemon identity page, opened by a left swipe from the right edge.
+// Uses the same live pet data and nickname editor as the existing card.
+void renderSwipeProfile() {
+  gfx->fillScreen(UI_BG_DAY);
+  const char *name = pet.nick[0] ? pet.nick : dexName(pet.speciesId);
+  const int nameSize = strlen(name) <= 13 ? 3 : 2;
+  gfx->setTextColor(DEX_TBL[pet.speciesId].accent);
+  gfx->setTextSize(nameSize);
+  gfx->setCursor(CX - (int)strlen(name) * (nameSize == 3 ? 9 : 6), 38);
+  gfx->print(name);
+
+  // Square portrait and details share the same top and bottom edges.
+  const int portraitX = 82, portraitY = 118, portraitSize = 150;
+  const int portraitCX = portraitX + portraitSize / 2;
+  const int portraitCY = portraitY + portraitSize / 2;
+  gfx->fillRoundRect(portraitX, portraitY, portraitSize, portraitSize, 14, UI_WHITE);
+  gfx->drawRoundRect(portraitX, portraitY, portraitSize, portraitSize, 14, DEX_TBL[pet.speciesId].accent);
+  const PmdAct &idle = pmd.acts[PMD_IDLE];
+  const uint8_t *thumb = thumbs.get(pet.speciesId);
+  // Prefer the animated sprite if it fits; otherwise use a centered thumbnail.
+  if (pmd.loaded && idle.frames && idle.w * 2 <= 138 && idle.h * 2 <= 138 &&
+      (idle.base ? idle.base : idle.h) * 2 <= 138 &&
+      (idle.h - (idle.base ? idle.base : idle.h)) * 2 <= 6) {
+    drawPmdAct(PMD_IDLE, portraitCX, portraitY + portraitSize - 7, millis(), true, false, 2);
+  } else if (thumb && thumb[0] <= 138 && thumb[1] <= 138) {
+    int scale = (thumb[0] * 3 <= 138 && thumb[1] * 3 <= 138) ? 3
+              : (thumb[0] * 2 <= 138 && thumb[1] * 2 <= 138) ? 2 : 1;
+    drawThumb(thumb, portraitCX - 37, portraitCY - 37, scale, false);
+  } else if (mon.loaded && mon.frames && mon.w <= 138 && mon.h <= 138) {
+    uint16_t frameMs = mon.frameMs ? mon.frameMs : 100;
+    const uint8_t *frame = mon.data + (uint32_t)((millis() / frameMs) % mon.frames) * mon.w * mon.h;
+    for (int row = 0; row < mon.h; row++) for (int col = 0; col < mon.w; col++) {
+      uint8_t idx = frame[row * mon.w + col];
+      if (idx != 0xFF) gfx->drawPixel(portraitCX - mon.w / 2 + col,
+                                     portraitCY - mon.h / 2 + row, mon.pal[idx]);
+    }
+  } else {
+    gfx->setTextColor(UI_TRACK);
+    gfx->setTextSize(1);
+    const char *missing = T(S_NO_SPRITES);
+    gfx->setCursor(portraitCX - (int)strlen(missing) * 3, portraitCY - 4);
+    gfx->print(missing);
+  }
+
+  // Personality above a shared Level / Age row on the right.
+  const int detailsX = 252, ageX = 350;
+  const char *personality = T(S_PERSONALITY);
+  gfx->setTextColor(UI_TRACK);
+  gfx->setTextSize(strlen(personality) > 12 ? 1 : 2);
+  gfx->setCursor(detailsX, portraitY + 2);
+  gfx->print(personality);
+  const char *trait = T(personalityNameId(pet.personality()));
+  gfx->setTextColor(personalityColor(pet.personality()));
+  gfx->setTextSize(strlen(trait) > 12 ? 1 : 2);
+  gfx->setCursor(detailsX, portraitY + 30);
+  gfx->print(trait);
+
+  gfx->setTextSize(2);
+  gfx->setTextColor(UI_TRACK);
+  gfx->setCursor(detailsX, 215);
+  gfx->print(T(S_PROFILE_LEVEL));
+  gfx->setCursor(ageX, 215);
+  gfx->print(T(S_PROFILE_AGE));
+  gfx->setTextColor(UI_INK);
+  gfx->setCursor(detailsX, 246);
+  gfx->print(pet.level());
+  char days[24];
+  snprintf(days, sizeof(days), "%lud", (unsigned long)(pet.ageMinutes / 1440));
+  gfx->setCursor(ageX, 246);
+  gfx->print(days);
+
+  // Bond spans both the sprite and information columns.
+  const int bondX = 82, bondW = 302;
+  char bond[8];
+  snprintf(bond, sizeof(bond), "%u", pet.bond);
+  gfx->setTextSize(2);
+  gfx->setTextColor(UI_INK);
+  gfx->setCursor(bondX, 303);
+  gfx->print(T(S_VIN));
+  gfx->setCursor(bondX + bondW - (int)strlen(bond) * 12, 303);
+  gfx->print(bond);
+  gfx->fillRoundRect(bondX, 332, bondW, 11, 3, UI_TRACK);
+  if (pet.bond > 0)
+    gfx->fillRoundRect(bondX, 332, (int)pet.bond * bondW / 100, 11, 3, C565(0xd4, 0x52, 0x7e));
+
+  gfx->fillRoundRect(168, 405, 130, 40, 10, UI_WHITE);
+  gfx->drawRoundRect(168, 405, 130, 40, 10, UI_INK);
+  gfx->setTextColor(UI_INK);
+  const char *back = T(S_PROFILE_BACK);
+  gfx->setCursor(168 + (130 - (int)strlen(back) * 12) / 2, 417);
+  gfx->print(back);
+  flushStampedFrame();
 }
 
 void renderCard() {

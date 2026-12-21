@@ -227,7 +227,7 @@ void Pet::tick() {
                            (nightFoodDrop(lastSeenEpoch) == 1 ? 2 : 1);
   if (needsDrop(ageMinutes, hungerMinutes)) fullness = clamp100(fullness - 1);
   if (needsDrop(ageMinutes, (uint16_t)hours.energy * 60)) energy = clamp100(energy - 1);
-  if (fullness > 40 && poops < 3 && random(100) < 15) poops++;
+  if (fullness > 40 && poops < 3 && ageMinutes % 30 == 0 && random(100) < 15) poops++;
 
   hygiene = clamp100(hygiene - (needsDrop(ageMinutes, (uint16_t)hours.hygiene * 60) ? 1 : 0) - 4 * poops);
   // el sobrepeso da pereza: penalizacion adicional a la perdida base

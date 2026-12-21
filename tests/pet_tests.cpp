@@ -885,6 +885,27 @@ static void testOfflineNightHungerUsesHourOfEachMinute() {
   EXPECT_EQ(dayPet.fullness, 76);
 }
 
+static void testPoopChanceOnlyEveryThirtyMinutes() {
+  Pet pet = hatchedPet(4);
+  pet.ageMinutes = 0;
+  pet.fullness = 100;
+  pet.poops = 0;
+  pet.lastSeenEpoch = kNoonEpoch;
+  pet.update(29UL * PET_TICK_MS);
+  EXPECT_EQ(pet.poops, 0);
+  pet.update(30UL * PET_TICK_MS);
+  EXPECT_EQ(pet.poops, 1);  // test RNG always returns 0 (<15)
+  pet.update(59UL * PET_TICK_MS);
+  EXPECT_EQ(pet.poops, 1);
+  pet.update(60UL * PET_TICK_MS);
+  EXPECT_EQ(pet.poops, 2);
+  pet.fullness = 100;  // the chance requires HNG above 40
+  pet.update(90UL * PET_TICK_MS);
+  EXPECT_EQ(pet.poops, 3);  // cap remains in effect
+  pet.update(120UL * PET_TICK_MS);
+  EXPECT_EQ(pet.poops, 3);
+}
+
 static void testAwakeBaselineDrainTimes() {
   struct Band { uint32_t age; uint8_t level; uint8_t hours[4]; };
   const Band bands[] = {
@@ -1361,6 +1382,7 @@ int main() {
   testDayphaseHelpers();
   testNightHungerDropsSlowerWhenAwake();
   testOfflineNightHungerUsesHourOfEachMinute();
+  testPoopChanceOnlyEveryThirtyMinutes();
   testAwakeBaselineDrainTimes();
   testNeedsBandBoundaries();
   testSlowerDrainDuringSleepAndOffline();
