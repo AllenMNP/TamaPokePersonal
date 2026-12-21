@@ -68,7 +68,7 @@ static const char *const STRINGS[LANG_COUNT][STR_COUNT] = {
     "BUENOS DIAS",
     "PASOS", "HOY %lu", "TOTAL %lu", "RANGO RUTA %u",
     "SHINY 1/%u", "CAPTURA +%u%%", "PASO %lu", "BONUS DE PASOS", "COSTA", "VOLCAN", "BOSQUE", "SELLOS %u/3", "PASOS %u/%u", "BONUS GANADO",
-    "Vinculo 50+", "NIVEL", "EDAD", "VOLVER",
+    "Vinculo 50+", "NIVEL", "EDAD", "VOLVER", "MENU", "TIENDA", "RECOGER", "MONEDAS", "BAYA ARANJA", "PRONTO",
   },
   // ---------------- EN ----------------
   {
@@ -130,7 +130,7 @@ static const char *const STRINGS[LANG_COUNT][STR_COUNT] = {
     "GOOD MORN.",
     "STEPS", "TODAY %lu", "TOTAL %lu", "TRAIL RANK %u",
     "SHINY 1/%u", "CATCH +%u%%", "STEP %lu", "TRAIL REWARD", "COAST", "VOLCANO", "FOREST", "SEALS %u/3", "STEPS %u/%u", "WALK BONUS EARNED",
-    "Need bond 50+", "LEVEL", "AGE", "BACK",
+    "Need bond 50+", "LEVEL", "AGE", "BACK", "MENU", "SHOP", "GATHER", "COINS", "ORAN BERRY", "COMING SOON",
   },
   // ---------------- FR ----------------
   {
@@ -192,7 +192,7 @@ static const char *const STRINGS[LANG_COUNT][STR_COUNT] = {
     "BON MATIN",
     "PAS", "AUJOURD'HUI %lu", "TOTAL %lu", "RANG TRAIL %u",
     "SHINY 1/%u", "CAPTURE +%u%%", "PAS %lu", "BONUS DE PAS", "COTE", "VOLCAN", "FORET", "SCEAUX %u/3", "PAS %u/%u", "BONUS DE MARCHE",
-    "Lien 50 requis", "NIVEAU", "AGE", "RETOUR",
+    "Lien 50 requis", "NIVEAU", "AGE", "RETOUR", "MENU", "BOUTIQUE", "RECOLTE", "PIECES", "BAIE ORAN", "BIENTOT",
   },
   // ---------------- DE ----------------
   {
@@ -254,7 +254,7 @@ static const char *const STRINGS[LANG_COUNT][STR_COUNT] = {
     "GUTEN MORGEN",
     "SCHRITTE", "HEUTE %lu", "GESAMT %lu", "TRAIL-RANG %u",
     "SHINY 1/%u", "FANG +%u%%", "SCHRITT %lu", "SCHRITT-BONUS", "KUESTE", "VULKAN", "WALD", "SIEGEL %u/3", "SCHRITTE %u/%u", "GEHBONUS VERDIENT",
-    "Bindung 50 noetig", "LEVEL", "ALTER", "ZURUECK",
+    "Bindung 50 noetig", "LEVEL", "ALTER", "ZURUECK", "MENUE", "LADEN", "SAMMELN", "MUENZEN", "ORANBEERE", "BALD",
   },
   // ---------------- IT ----------------
   {
@@ -316,7 +316,7 @@ static const char *const STRINGS[LANG_COUNT][STR_COUNT] = {
     "BUONGIORNO",
     "PASSI", "OGGI %lu", "TOTALE %lu", "RANGO TRAIL %u",
     "SHINY 1/%u", "PRESA +%u%%", "PASSO %lu", "BONUS PASSI", "COSTA", "VULCANO", "BOSCO", "SIGILLI %u/3", "PASSI %u/%u", "BONUS OTTENUTO",
-    "Legame 50+", "LIVELLO", "ETA", "INDIETRO",
+    "Legame 50+", "LIVELLO", "ETA", "INDIETRO", "MENU", "NEGOZIO", "RACCOGLI", "MONETE", "BACCARAN", "PRESTO",
   },
   // ---------------- PT ----------------
   {
@@ -378,7 +378,7 @@ static const char *const STRINGS[LANG_COUNT][STR_COUNT] = {
     "BOM DIA",
     "PASSOS", "HOJE %lu", "TOTAL %lu", "RANK TRILHA %u",
     "SHINY 1/%u", "CAPTURA +%u%%", "PASSO %lu", "BONUS PASSOS", "COSTA", "VULCAO", "FLORESTA", "SELOS %u/3", "PASSOS %u/%u", "BONUS GANHO",
-    "Laco 50+", "NIVEL", "IDADE", "VOLTAR",
+    "Laco 50+", "NIVEL", "IDADE", "VOLTAR", "MENU", "LOJA", "COLETAR", "MOEDAS", "BAGA ORAN", "EM BREVE",
   },
 };
 

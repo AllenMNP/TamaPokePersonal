@@ -70,6 +70,7 @@ the cadence filter confirms real rhythmic steps. Single bumps are rejected.
 
 - Tap the Pokémon: pet it and play its synthetic chirp in the full sound mode.
 - Swipe left from the right side: Pokémon Profile → Medals → Battle. Swipe up/down on Medals to scroll the eight badges (the badge set matches the Pokémon's generation). Swipe right to step back; tap BACK to return to the main screen. Tap the name on Profile to rename.
+- Swipe right from the left side: navigation with Play, Shop and Gather. Play opens the minigame menu; Shop previews a full-screen Mart scene with the partner's looping idle sprite, four Oran Berry listings in a 2×2 grid and a 0-coin placeholder (no purchases yet); Gather is coming soon.
 - Tap the Pokéball button: Pokédex/gallery.
 - Swipe up: Profile, Personality, Daily, Box, Battle, Medals, Progress,
   Expedition and Steps/Trail cards.
