@@ -22,6 +22,7 @@
 #include "pokeball_icon.h"
 #include "sleep_icon.h"
 #include "bath_icon.h"
+#include "gym_badges.h"
 #include "food_menu_icons.h"
 #include "dex.h"
 #include "pet.h"
@@ -98,7 +99,10 @@ uint8_t galleryRegion = 0;  // 0 all, 1 Kanto, 2 Johto, 3 Hoenn
 
 bool screenOff = false;       // pulsacion corta del boton PWR
 bool cardOpen = false;        // ficha del bicho (deslizar vertical)
-bool profileOpen = false;     // dedicated profile from right-edge left swipe
+bool profileOpen = false;     // dedicated pages from right-side left swipe
+uint8_t profilePage = 0;      // 0 profile, 1 medals, 2 battle/stats
+#define VISIBLE_MEDALS 8        // the retired ninth achievement remains in old saves
+uint8_t medalScroll = 0;      // first medal visible: 0 or 4 (one page per swipe)
 bool bottomPanelVisible = false;  // hidden on boot; swipe up from bottom to reveal
 uint32_t bottomPanelLastTouch = 0;  // touch-only inactivity timer (not ambient game events)
 bool kbOpen = false;          // teclado para renombrar al bicho
@@ -232,7 +236,7 @@ bool mainScreenReadyForShake();
 void maybeOfferMorning(uint32_t now);
 uint32_t pmdActTotalMs(const PmdAct &a);
 void flushStampedFrame();
-void renderSwipeProfile();
+void renderSwipeProfilePages();
 void drawPmdActM(PmdMon &m, uint8_t actId, int cx, int groundY, uint32_t t,
                  bool loop, bool sil, uint8_t maxS, bool flipX = false);
 void drawRpsAction(PmdMon &m, const RpsBounds *bounds, uint8_t scale, uint8_t act,
@@ -1116,6 +1120,15 @@ void openStepsCard();
 void drawStepsHud();
 
 void onSwipeV(int dir, int16_t startY) {
+  if ((profileOpen && profilePage == 1) || (cardOpen && cardPage == 5)) {
+    uint8_t next = dir < 0 ? VISIBLE_MEDALS - 4 : 0;
+    if (next != medalScroll) {
+      medalScroll = next;
+      cardDirty = true;
+      sfxPlay(SFX_MENU);
+    }
+    return;
+  }
   if (profileOpen) return;
   if (helpOpen) { helpOpen = false; clockOpen = true; clockDirty = true; lockTouchBrief(); sfxPlay(SFX_TAP); return; }
   if (pet.awaitingStarter()) return;  // bloqueado durante la eleccion de inicial
@@ -1170,14 +1183,27 @@ void onSwipe(int dir, int16_t startX, int16_t endX) {
   if (gameMenuOpen) return;
   if (gameOpen || kbOpen || clockOpen || battleOpen) return;
   if (profileOpen) {
-    if (dir > 0) { profileOpen = false; markUiDirty(); lockTouchBrief(); sfxPlay(SFX_TAP); }
+    if (dir < 0 && startX >= 300 && profilePage < 2) {
+      profilePage++;
+      if (profilePage == 1) medalScroll = 0;
+      lockTouchBrief();
+      sfxPlay(SFX_MENU);
+    } else if (dir > 0) {
+      if (profilePage > 0) profilePage--;
+      else { profileOpen = false; markUiDirty(); }
+      lockTouchBrief();
+      sfxPlay(SFX_TAP);
+    }
     return;
   }
   if (cardOpen) {  // dentro de la ficha: cambiar paginas
     int p = (int)cardPage + (dir > 0 ? -1 : 1);  // izquierda avanza
     uint8_t old = cardPage;
     cardPage = p < 0 ? 0 : (p >= CARD_COUNT ? CARD_COUNT - 1 : p);
-    if (cardPage != old) { expeditionTrainChoiceOpen = false; cardDirty = true; sfxPlay(SFX_MENU); }
+    if (cardPage != old) {
+      if (cardPage == 5) medalScroll = 0;
+      expeditionTrainChoiceOpen = false; cardDirty = true; sfxPlay(SFX_MENU);
+    }
     return;
   }
   // A left swipe beginning on the right side opens the Pokemon profile.
@@ -1186,6 +1212,8 @@ void onSwipe(int dir, int16_t startX, int16_t endX) {
   if (!galleryOpen && dir < 0 && startX >= 300) {
     if (!pet.isEgg() && !pet.ceremony && !confirmUntil && !feedMenuUntil &&
         !choiceKind && !bathUntil && !pet.evolving()) {
+      profilePage = 0;
+      medalScroll = 0;
       profileOpen = true;
       lockTouchBrief();
       sfxPlay(SFX_MENU);
@@ -1305,12 +1333,24 @@ void onTap(int16_t x, int16_t y) {
   }
   if (pet.ceremony) return;  // durante la despedida no hay botones
   if (profileOpen) {
-    if (y >= 32 && y <= 92 && x >= 70 && x <= 396) openKeyboard();
-    else if (x >= 168 && x < 298 && y >= 405 && y < 445) {
+    if (x >= 168 && x < 298 && y >= 405 && y < 445) {
       profileOpen = false;
+      profilePage = 0;
       markUiDirty();
       lockTouchBrief();
       sfxPlay(SFX_TAP);
+    } else if (profilePage == 0 && y >= 32 && y <= 92 && x >= 70 && x <= 396) {
+      openKeyboard();
+    } else if (profilePage == 2 && x >= 96 && x < 370 && y >= 294 && y < 330) {
+      profileOpen = false;
+      markUiDirty();
+      lockTouchBrief();
+      startBattle();
+    } else if (profilePage == 2 && x >= 96 && x < 370 && y >= 338 && y < 374) {
+      profileOpen = false;
+      markUiDirty();
+      lockTouchBrief();
+      startSack();
     }
     return;
   }
@@ -1376,7 +1416,8 @@ void onTap(int16_t x, int16_t y) {
       startSack();
     } else if (cardPage == 7) {
       expeditionCardTap(x, y);
-    } else if (y >= 400) {
+    } else if (y >= 400 && ((cardPage != 4 && cardPage != 5) ||
+                             (x >= 168 && x < 298 && y >= 405 && y < 445))) {
       cardOpen = false;
       markUiDirty();
       lockTouchBrief();
@@ -1748,7 +1789,7 @@ void render() {
     return;
   }
   if (profileOpen) {
-    renderSwipeProfile();
+    renderSwipeProfilePages();
     return;
   }
   if (gameMenuOpen) {
@@ -4712,34 +4753,64 @@ void renderCardStats() {
   gfx->print(T(S_TRAIN_STR));
 }
 
-// pagina 2: medallas con etiqueta descriptiva
+// Which row of the source atlas to use for this Pokemon's generation.
+uint8_t petBadgeGeneration() {
+  if (pet.speciesId <= 151) return 0;
+  if (pet.speciesId <= 251) return 1;
+  return 2;
+}
+
+void drawGymBadge(uint8_t generation, uint8_t badge, int x, int y, bool earned) {
+  for (int row = 0; row < GYM_BADGE_SIZE; row++) {
+    for (int col = 0; col < GYM_BADGE_SIZE; col++) {
+      uint16_t color = GYM_BADGES[generation][badge][row][col];
+      if (!color) continue;
+      if (!earned) {
+        // Keep the silhouette visible until earned, without a checkmark.
+        uint8_t r = (color >> 11) & 31, g = (color >> 5) & 63, b = color & 31;
+        uint8_t gray = (r * 2 + g + b) / 4;
+        color = ((uint16_t)gray << 11) | ((uint16_t)(gray * 2) << 5) | gray;
+      }
+      gfx->drawPixel(x + col, y + row, color);
+    }
+  }
+}
+
+// Two vertical pages of 4 achievements; the ninth is preserved in saves.
 void renderCardMedals() {
   int got = 0;
-  for (int i = 0; i < MED_COUNT; i++)
+  for (int i = 0; i < VISIBLE_MEDALS; i++)
     if (pet.hasMedal(1 << i)) got++;
   char head[20];
-  snprintf(head, sizeof(head), T(S_MEDALS_FMT), got, MED_COUNT);
+  snprintf(head, sizeof(head), T(S_MEDALS_FMT), got, VISIBLE_MEDALS);
   gfx->setTextColor(UI_INK);
   gfx->setTextSize(3);
-  gfx->setCursor(CX - strlen(head) * 9, 48);
+  gfx->setCursor(CX - (int)strlen(head) * 9, 44);
   gfx->print(head);
 
-  for (int i = 0; i < MED_COUNT; i++) {
-    int x = 28 + (i % 2) * 206, y = 104 + (i / 2) * 54;
-    bool g = pet.hasMedal(1 << i);
-    gfx->fillRoundRect(x, y, 196, 44, 10, g ? UI_BAR_OK : UI_TRACK);
-    if (g) {  // marca de conseguida
-      gfx->fillCircle(x + 22, y + 22, 11, UI_BG_DAY);
-      gfx->setTextColor(UI_BAR_OK);
-      gfx->setTextSize(2);
-      gfx->setCursor(x + 16, y + 13);
-      gfx->print("v");
-    }
-    gfx->setTextColor(g ? UI_BG_DAY : 0x8410);
+  uint8_t generation = petBadgeGeneration();
+  for (int slot = 0; slot < 4; slot++) {
+    int i = medalScroll + slot, y = 98 + slot * 70;
+    bool earned = pet.hasMedal(1 << i);
+    gfx->fillRoundRect(72, y, 322, 62, 11, UI_WHITE);
+    gfx->drawRoundRect(72, y, 322, 62, 11, earned ? UI_BAR_OK : UI_TRACK);
+    drawGymBadge(generation, i, 86, y + 11, earned);
+    gfx->setTextColor(earned ? UI_INK : UI_TRACK);
     gfx->setTextSize(2);
-    gfx->setCursor(x + 44, y + 14);
+    const char *name = medalName(i);
+    gfx->setCursor(138, y + 7);
+    gfx->print(name);
+    gfx->setTextSize(1);
+    gfx->setCursor(138, y + 37);
     gfx->print(medalDesc(i));
   }
+  gfx->setTextColor(UI_TRACK);
+  gfx->setTextSize(1);
+  gfx->setCursor(370, 82);
+  gfx->print(medalScroll + 1);
+  gfx->print("-");
+  gfx->print(medalScroll + 4);
+  gfx->print("/8");
 }
 
 // pagina 3: progreso (nivel, evolucion, descuidos) — saca a la luz mecanicas
@@ -5330,13 +5401,33 @@ void renderSwipeProfile() {
   gfx->fillRoundRect(bondX, 332, bondW, 11, 3, UI_TRACK);
   if (pet.bond > 0)
     gfx->fillRoundRect(bondX, 332, (int)pet.bond * bondW / 100, 11, 3, C565(0xd4, 0x52, 0x7e));
+}
 
+// Same BACK button dimensions, label and hit area as the Play page.
+void drawProfileBackButton() {
   gfx->fillRoundRect(168, 405, 130, 40, 10, UI_WHITE);
   gfx->drawRoundRect(168, 405, 130, 40, 10, UI_INK);
   gfx->setTextColor(UI_INK);
+  gfx->setTextSize(2);
   const char *back = T(S_PROFILE_BACK);
   gfx->setCursor(168 + (130 - (int)strlen(back) * 12) / 2, 417);
   gfx->print(back);
+}
+
+void renderSwipeProfilePages() {
+  if (profilePage == 0) renderSwipeProfile();
+  else {
+    gfx->fillScreen(UI_BG_DAY);
+    if (profilePage == 1) renderCardMedals();
+    else renderCardStats();
+  }
+  // Three-page indicator above BACK: Profile, Medals, Battle.
+  for (int i = 0; i < 3; i++) {
+    int x = CX + (i - 1) * 24;
+    if (i == profilePage) gfx->fillCircle(x, 385, 5, UI_INK);
+    else gfx->drawCircle(x, 385, 4, UI_INK);
+  }
+  drawProfileBackButton();
   flushStampedFrame();
 }
 
@@ -5353,16 +5444,21 @@ void renderCard() {
   else if (cardPage == 7) renderCardExpedition();
   else renderCardSteps();
 
-  // indicador de paginas + ayuda
-  int dotsX = CX - ((CARD_COUNT - 1) * 24) / 2;
-  for (int i = 0; i < CARD_COUNT; i++) {
-    if (i == cardPage) gfx->fillCircle(dotsX + i * 24, 400, 5, UI_INK);
-    else gfx->drawCircle(dotsX + i * 24, 400, 4, UI_INK);
+  if (cardPage == 4 || cardPage == 5) {
+    // Battle and Medals use the same BACK button in both navigation paths.
+    drawProfileBackButton();
+  } else {
+    // Other card pages retain their page indicator and existing back hint.
+    int dotsX = CX - ((CARD_COUNT - 1) * 24) / 2;
+    for (int i = 0; i < CARD_COUNT; i++) {
+      if (i == cardPage) gfx->fillCircle(dotsX + i * 24, 400, 5, UI_INK);
+      else gfx->drawCircle(dotsX + i * 24, 400, 4, UI_INK);
+    }
+    gfx->setTextColor(UI_TRACK);
+    gfx->setTextSize(2);
+    gfx->setCursor(CX - strlen(T(S_BACK)) * 6, 420);
+    gfx->print(T(S_BACK));
   }
-  gfx->setTextColor(UI_TRACK);
-  gfx->setTextSize(2);
-  gfx->setCursor(CX - strlen(T(S_BACK)) * 6, 420);
-  gfx->print(T(S_BACK));
   flushStampedFrame();
 }
 

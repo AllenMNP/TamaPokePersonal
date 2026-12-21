@@ -69,7 +69,7 @@ the cadence filter confirms real rhythmic steps. Single bumps are rejected.
 ## Basic controls
 
 - Tap the Pokémon: pet it and play its synthetic chirp in the full sound mode.
-- Swipe left from the right side: Pokémon profile (tap its name to rename). Swipe right to return.
+- Swipe left from the right side: Pokémon Profile → Medals → Battle. Swipe up/down on Medals to scroll the eight badges (the badge set matches the Pokémon's generation). Swipe right to step back; tap BACK to return to the main screen. Tap the name on Profile to rename.
 - Tap the Pokéball button: Pokédex/gallery.
 - Swipe up: Profile, Personality, Daily, Box, Battle, Medals, Progress,
   Expedition and Steps/Trail cards.

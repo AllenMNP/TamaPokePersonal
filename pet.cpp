@@ -502,7 +502,8 @@ void Pet::checkMedals() {
   if (bond >= 100) medals |= MED_BOND;
   if (!hasEvolutionPath(speciesId)) medals |= MED_FINAL;
   if (weight == 0 && level() >= 5 && careMistakes == 0) medals |= MED_FIT;
-  if ((hoennSealMask & 0x07) == 0x07) medals |= MED_HOENN_EXPLORER;
+  // The ninth (Hoenn explorer) medal is retired from new awards; keep its bit
+  // in existing saves/backups so old progress is never lost.
   uint16_t gained = medals & ~before;
   if (gained) {
     for (uint16_t m = gained; m; m &= (m - 1)) totalMedals++;

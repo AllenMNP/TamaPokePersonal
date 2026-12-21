@@ -724,12 +724,17 @@ static void testHoennExpeditionSitesSealsAndMedal() {
   EXPECT_EQ(pet.expeditionRewardItem, EXP_ITEM_CARE);
   EXPECT_EQ(pet.claimExpedition(3900), EXP_ITEM_CARE);
   EXPECT_EQ(pet.hoennSealCount(), 3);
-  EXPECT_TRUE(pet.hasMedal(MED_HOENN_EXPLORER));
+  EXPECT_TRUE(!pet.hasMedal(MED_HOENN_EXPLORER)); // retired ninth medal
   uint8_t backup[Pet::BACKUP_MAX_BYTES] = {};
   size_t backupSize = pet.exportBackup(backup, sizeof(backup));
   Pet restored;
   EXPECT_TRUE(restored.importBackup(backup, backupSize));
   EXPECT_EQ(restored.hoennSealCount(), 3);
+  EXPECT_TRUE(!restored.hasMedal(MED_HOENN_EXPLORER));
+  // Older saves may already contain the ninth medal; preserve it on backup.
+  pet.medals |= MED_HOENN_EXPLORER;
+  backupSize = pet.exportBackup(backup, sizeof(backup));
+  EXPECT_TRUE(restored.importBackup(backup, backupSize));
   EXPECT_TRUE(restored.hasMedal(MED_HOENN_EXPLORER));
 }
 
