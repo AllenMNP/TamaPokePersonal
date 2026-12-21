@@ -21,6 +21,8 @@
 #include "oran_icon.h"
 #include "mart_scene.h"
 #include "island_icons.h"
+#include "gather_flow.h"
+#include "berry_catalog.h"
 #include "pokeball_icon.h"
 #include "sleep_icon.h"
 #include "bath_icon.h"
@@ -143,6 +145,16 @@ bool gameOpen = false;
 bool gameMenuOpen = false;
 bool navOpen = false, shopOpen = false, gatherOpen = false;
 uint8_t gatherIsland = 0;    // selection only; gathering does not change inventory yet
+bool gatherJourneyOpen = false, gatherRewardsOpen = false;
+uint32_t gatherStartedAt = 0;
+uint8_t gatherRewards[GATHER_REWARD_SLOTS] = {};
+uint8_t gatherBerryChoices[3] = {oran, pecha, cheri};
+uint16_t *gatherBerryPixels = nullptr; // 3 x 48x48 RGB565 in PSRAM
+uint8_t gatherBerryLoadedMask = 0;
+// One scaled island at a time in PSRAM, shared by selection and journey.
+#define GATHER_JOURNEY_ISLAND_SIZE 263  // 210 * 1.25, rounded
+#define GATHER_ISLAND_Y 67  // same position on selection and journey screens
+uint16_t *gatherJourneyIsland = nullptr;
 bool navDirty = true;
 // Scroll only the list between the title and BACK button.
 #define NAV_TOP 104
@@ -255,6 +267,10 @@ void drawProfileBackButton();
 void drawNavPage();
 void drawShopPage();
 void drawGatherPage();
+void drawGatherJourney();
+void drawGatherRewards();
+void loadGatherBerries();
+void drawGatherBerry(uint8_t choice, int x, int y);
 void drawPmdActM(PmdMon &m, uint8_t actId, int cx, int groundY, uint32_t t,
                  bool loop, bool sil, uint8_t maxS, bool flipX = false);
 void drawRpsAction(PmdMon &m, const RpsBounds *bounds, uint8_t scale, uint8_t act,
@@ -390,6 +406,8 @@ const char *screenName() {
   if (clockOpen) return "settings";
   if (cardOpen) return "card";
   if (profileOpen) return "profile";
+  if (gatherJourneyOpen) return "gather-journey";
+  if (gatherRewardsOpen) return "gather-rewards";
   if (gatherOpen) return "gather";
   if (shopOpen) return "shop";
   if (navOpen) return "navigation";
@@ -406,7 +424,8 @@ bool staticScreenClean() {
   if (clockOpen) return !clockDirty;
   if (cardOpen) return !cardDirty;
   if (gameMenuOpen) return !gameMenuDirty;
-  if (navOpen || gatherOpen) return !navDirty;
+  if (gatherJourneyOpen) return false;
+  if (navOpen || gatherOpen || gatherRewardsOpen) return !navDirty;
   if (shopOpen) return false;  // partner's idle sprite animates
   return false;
 }
@@ -499,7 +518,7 @@ void ensureMon() {
 bool mainScreenReadyForAmbientSound() {
   if (audioMode() != SOUND_FULL || screenOff || dimStage > 0) return false;
   if (pet.awaitingStarter() || pet.isEgg() || pet.sleeping || pet.ceremony) return false;
-  if (battleOpen || gameOpen || gameMenuOpen || navOpen || shopOpen || gatherOpen || profileOpen || sackOpen || cardOpen || galleryOpen || kbOpen || clockOpen || helpOpen) return false;
+  if (battleOpen || gameOpen || gameMenuOpen || navOpen || shopOpen || gatherOpen || gatherJourneyOpen || gatherRewardsOpen || profileOpen || sackOpen || cardOpen || galleryOpen || kbOpen || clockOpen || helpOpen) return false;
   if (feedMenuUntil || confirmUntil || choiceKind || bathUntil || wildPromptUntil || petEventUntil) return false;
   if (pet.evolving() || pet.wantEvolveButton() || pet.canRunawayNow() || pet.wantFarewellButton()) return false;
   return true;
@@ -522,9 +541,10 @@ uint16_t renderIntervalMs() {
   if (battleOpen) return battleResolved ? 320 : 190;
   if (gameOpen || sackOpen) return 115;
   if (profileOpen) return powerSave ? 350 : 160;
+  if (gatherJourneyOpen) return powerSave ? 190 : 100;
   if (shopOpen) return powerSave ? 350 : 190;
   if (navOpen) return powerSave ? 120 : 60;
-  if (galleryOpen || cardOpen || kbOpen || clockOpen || helpOpen || gameMenuOpen || gatherOpen) return powerSave ? 650 : 320;
+  if (galleryOpen || cardOpen || kbOpen || clockOpen || helpOpen || gameMenuOpen || gatherOpen || gatherRewardsOpen) return powerSave ? 650 : 320;
   if (!powerSave) return 100;
   if (dimStage >= 2) return 650;
   if (dimStage >= 1) return 350;
@@ -539,7 +559,7 @@ bool lightSleepAllowed(uint32_t now) {
   if (gameOpen || sackOpen || battleOpen || bathUntil) return false;
   if (pet.awaitingStarter() || feedMenuUntil || confirmUntil || choiceKind || wildPromptUntil || petEventUntil) return false;
   if (pet.evolving() || pet.ceremony || pet.eating() || pet.showHeart()) return false;
-  if (galleryOpen || cardOpen || profileOpen || kbOpen || clockOpen || helpOpen || gameMenuOpen || navOpen || shopOpen || gatherOpen) return false;
+  if (galleryOpen || cardOpen || profileOpen || kbOpen || clockOpen || helpOpen || gameMenuOpen || navOpen || shopOpen || gatherOpen || gatherJourneyOpen || gatherRewardsOpen) return false;
   return true;
 }
 
@@ -592,6 +612,13 @@ void loop() {
   wasRunReady = runReady;
 
   handleTouch();
+  if (gatherJourneyOpen && (uint32_t)(millis() - gatherStartedAt) >= GATHER_DURATION_MS) {
+    gatherJourneyOpen = false;
+    gatherRewardsOpen = true;
+    rollGatherRewards(gatherRewards, [](int n) { return random(n); });
+    navDirty = true;
+    sfxPlay(SFX_MENU);
+  }
   if (bottomPanelVisible && !wasPressed && millis() - bottomPanelLastTouch >= 10000UL) {
     bottomPanelVisible = false;
   }
@@ -878,6 +905,22 @@ void handleSerial() {
     Serial.println();
     Serial.println("DONE");
 #ifdef TAMAPOKE_LOCAL_TEST
+  } else if (line == "BERRYFILES") {
+    int valid = 0;
+    for (int i = 0; i < BERRY_COUNT; ++i) {
+      char path[32];
+      snprintf(path, sizeof(path), "/%s.rgb565", BERRY_NAMES[i]);
+      File f = SD_MMC.open(path, FILE_READ);
+      uint8_t header[6] = {};
+      bool ok = f && f.size() == 6 + 48 * 48 * 2 &&
+                f.read(header, sizeof(header)) == sizeof(header) &&
+                memcmp(header, "TPBR\x30\x30", sizeof(header)) == 0;
+      if (f) f.close();
+      if (ok) valid++;
+      else Serial.printf("missing berry: %s\n", BERRY_NAMES[i]);
+    }
+    Serial.printf("berryfiles=%d/%d\n", valid, BERRY_COUNT);
+    Serial.println("DONE");
   } else if (line.startsWith("TESTMON ")) {
     int split = line.indexOf(' ', 8);
     int n = line.substring(8, split < 0 ? line.length() : split).toInt();
@@ -1174,7 +1217,7 @@ void onSwipeV(int dir, int16_t startY) {
   if (pet.awaitingStarter()) return;  // bloqueado durante la eleccion de inicial
   if (wildPromptUntil && deadlineActive(millis(), wildPromptUntil)) return;
   if (wildPromptUntil) wildPromptUntil = 0;
-  if (gameMenuOpen || navOpen || shopOpen || gatherOpen) return;
+  if (gameMenuOpen || navOpen || shopOpen || gatherOpen || gatherJourneyOpen || gatherRewardsOpen) return;
   if (gameOpen || galleryOpen || kbOpen || sackOpen || battleOpen || pet.ceremony) return;
   if (clockOpen) { clockOpen = false; markUiDirty(); lockTouchBrief(); sfxPlay(SFX_TAP); return; }
   if (cardOpen) {
@@ -1220,7 +1263,7 @@ void onSwipe(int dir, int16_t startX, int16_t endX) {
   if (pet.awaitingStarter()) return;  // bloqueado durante la eleccion de inicial
   if (wildPromptUntil && deadlineActive(millis(), wildPromptUntil)) return;
   if (wildPromptUntil) wildPromptUntil = 0;
-  if (gameMenuOpen || navOpen || shopOpen || gatherOpen) return;
+  if (gameMenuOpen || navOpen || shopOpen || gatherOpen || gatherJourneyOpen || gatherRewardsOpen) return;
   if (gameOpen || kbOpen || clockOpen || battleOpen) return;
   if (profileOpen) {
     if (dir < 0 && startX >= 300 && profilePage < 2) {
@@ -1474,23 +1517,54 @@ void onTap(int16_t x, int16_t y) {
     battleTap(x, y);
     return;
   }
+  if (gatherJourneyOpen) return; // no input during the twenty-second journey
+  if (gatherRewardsOpen) {
+    if (x >= 168 && x < 298 && y >= 405 && y < 445) {
+      gatherRewardsOpen = false;
+      gatherOpen = true;
+      navDirty = true;
+      lockTouchBrief();
+      sfxPlay(SFX_TAP);
+    }
+    return;
+  }
   if (petEventUntil && deadlineActive(millis(), petEventUntil) && inPetEventHit(x, y)) {
     acceptPetEvent();
     return;
   }
   if (navOpen || shopOpen || gatherOpen) {
     if (x >= 168 && x < 298 && y >= 405 && y < 445) {
-      if (shopOpen || gatherOpen) { shopOpen = false; gatherOpen = false; navOpen = true; navDirty = true; }
+      if (shopOpen || gatherOpen) {
+        if (gatherOpen) {
+          if (gatherJourneyIsland) { free(gatherJourneyIsland); gatherJourneyIsland = nullptr; }
+          if (gatherBerryPixels) { free(gatherBerryPixels); gatherBerryPixels = nullptr; }
+          gatherBerryLoadedMask = 0;
+        }
+        shopOpen = false; gatherOpen = false; navOpen = true; navDirty = true;
+      }
       else { navOpen = false; markUiDirty(); }
       lockTouchBrief(); sfxPlay(SFX_TAP);
       return;
     }
+    if (gatherOpen && x >= 155 && x < 311 && y >= 274 && y < 316) {
+      gatherOpen = false;
+      gatherJourneyOpen = true;
+      gatherStartedAt = millis();
+      lockTouchBrief(); sfxPlay(SFX_MENU);
+      return;
+    }
     if (gatherOpen && y >= 145 && y < 205) {
-      if (x >= 45 && x < 115) {
+      if (x >= 30 && x < 110) {
         gatherIsland = (gatherIsland + GATHER_ISLAND_COUNT - 1) % GATHER_ISLAND_COUNT;
+        selectIslandBerries(gatherIsland, gatherBerryChoices, [](int n) { return random(n); });
+        loadGatherBerries();
+        if (gatherJourneyIsland) { free(gatherJourneyIsland); gatherJourneyIsland = nullptr; }
         navDirty = true; lockTouchBrief(); sfxPlay(SFX_MENU);
-      } else if (x >= 351 && x < 421) {
+      } else if (x >= 356 && x < 436) {
         gatherIsland = (gatherIsland + 1) % GATHER_ISLAND_COUNT;
+        selectIslandBerries(gatherIsland, gatherBerryChoices, [](int n) { return random(n); });
+        loadGatherBerries();
+        if (gatherJourneyIsland) { free(gatherJourneyIsland); gatherJourneyIsland = nullptr; }
         navDirty = true; lockTouchBrief(); sfxPlay(SFX_MENU);
       }
       return;
@@ -1506,7 +1580,11 @@ void onTap(int16_t x, int16_t y) {
           navOpen = false;
           shopOpen = index == 3;
           gatherOpen = index == 4;
-          if (gatherOpen) gatherIsland = 0;
+          if (gatherOpen) {
+            gatherIsland = 0;
+            selectIslandBerries(gatherIsland, gatherBerryChoices, [](int n) { return random(n); });
+            loadGatherBerries();
+          }
           navDirty = true;
           lockTouchBrief(); sfxPlay(SFX_MENU);
         }
@@ -1869,6 +1947,8 @@ void render() {
     renderSwipeProfilePages();
     return;
   }
+  if (gatherJourneyOpen) { drawGatherJourney(); return; }
+  if (gatherRewardsOpen) { drawGatherRewards(); return; }
   if (shopOpen) { drawShopPage(); return; }
   if (gatherOpen) { drawGatherPage(); return; }
   if (navOpen) { drawNavPage(); return; }
@@ -2092,6 +2172,64 @@ void drawShopPage() {
   flushStampedFrame();
 }
 
+// Only the three selected berries are cached in PSRAM. Existing food-menu
+// art provides a fallback for Oran/Pecha/Cheri when the SD pack is missing.
+void loadGatherBerries() {
+  gatherBerryLoadedMask = 0;
+  if (!sdReady) return;
+  if (!gatherBerryPixels)
+    gatherBerryPixels = (uint16_t *)ps_malloc(3UL * 48 * 48 * sizeof(uint16_t));
+  if (!gatherBerryPixels) return;
+  for (int i = 0; i < 3; ++i) {
+    char path[32];
+    snprintf(path, sizeof(path), "/%s.rgb565", BERRY_NAMES[gatherBerryChoices[i]]);
+    File f = SD_MMC.open(path, FILE_READ);
+    if (!f) continue;
+    uint8_t header[6];
+    bool valid = f.size() == 6 + 48 * 48 * 2 && f.read(header, sizeof(header)) == sizeof(header) &&
+                 memcmp(header, "TPBR\x30\x30", sizeof(header)) == 0;
+    if (valid && f.read((uint8_t *)(gatherBerryPixels + i * 48 * 48), 48 * 48 * 2) == 48 * 48 * 2)
+      gatherBerryLoadedMask |= (1 << i);
+    f.close();
+  }
+}
+
+void drawGatherBerry(uint8_t choice, int x, int y) {
+  if (choice > 2) return;
+  if (gatherBerryPixels && (gatherBerryLoadedMask & (1 << choice))) {
+    const uint16_t *bitmap = gatherBerryPixels + choice * 48 * 48;
+    gfx->draw16bitRGBBitmapWithTranColor(x, y, const_cast<uint16_t *>(bitmap), 0, 48, 48);
+  } else {
+    switch (gatherBerryChoices[choice]) {
+      case oran: drawButtonIcon48(ORAN_PIXELS, ORAN_PALETTE, x, y); return;
+      case pecha: drawButtonIcon48(PECHA_PIXELS, PECHA_PALETTE, x, y); return;
+      case cheri: drawButtonIcon48(CHERI_PIXELS, CHERI_PALETTE, x, y); return;
+      default:
+        gfx->setTextColor(UI_INK);
+        gfx->setTextSize(3);
+        gfx->setCursor(x + 16, y + 11);
+        gfx->print("?");
+    }
+  }
+}
+
+// Cache the enlarged selected island once; both selection and journey reuse it.
+void ensureGatherIslandScaled() {
+  if (gatherJourneyIsland) return;
+  gatherJourneyIsland = (uint16_t *)ps_malloc((size_t)GATHER_JOURNEY_ISLAND_SIZE *
+                                              GATHER_JOURNEY_ISLAND_SIZE * sizeof(uint16_t));
+  if (!gatherJourneyIsland) return;
+  const uint16_t *source = GATHER_ISLAND_PIXELS[gatherIsland];
+  for (int y = 0; y < GATHER_JOURNEY_ISLAND_SIZE; ++y) {
+    int sy = y * GATHER_ISLAND_SIZE / GATHER_JOURNEY_ISLAND_SIZE;
+    for (int x = 0; x < GATHER_JOURNEY_ISLAND_SIZE; ++x) {
+      int sx = x * GATHER_ISLAND_SIZE / GATHER_JOURNEY_ISLAND_SIZE;
+      gatherJourneyIsland[y * GATHER_JOURNEY_ISLAND_SIZE + x] =
+          source[sy * GATHER_ISLAND_SIZE + sx];
+    }
+  }
+}
+
 // ---------- island selection preview (no gathering or save mutation yet) ----------
 void drawGatherPage() {
   navDirty = false;
@@ -2108,45 +2246,102 @@ void drawGatherPage() {
   gfx->setCursor(CX - (int)strlen(title) * (titleSize == 3 ? 9 : 6), 42);
   gfx->print(title);
 
-  // Seven selectable islands. 0 is transparent water removed from each image.
-  gfx->draw16bitRGBBitmapWithTranColor(CX - GATHER_ISLAND_SIZE / 2, 67,
-      const_cast<uint16_t *>(GATHER_ISLAND_PIXELS[gatherIsland]), 0,
-      GATHER_ISLAND_SIZE, GATHER_ISLAND_SIZE);
-  gfx->fillRoundRect(53, 156, 52, 40, 10, UI_WHITE);
-  gfx->drawRoundRect(53, 156, 52, 40, 10, UI_INK);
-  gfx->fillRoundRect(361, 156, 52, 40, 10, UI_WHITE);
-  gfx->drawRoundRect(361, 156, 52, 40, 10, UI_INK);
+  // The 1.25x island may sit behind the Gather button and berry cards.
+  ensureGatherIslandScaled();
+  if (gatherJourneyIsland)
+    gfx->draw16bitRGBBitmapWithTranColor(CX - GATHER_JOURNEY_ISLAND_SIZE / 2, GATHER_ISLAND_Y,
+        gatherJourneyIsland, 0, GATHER_JOURNEY_ISLAND_SIZE, GATHER_JOURNEY_ISLAND_SIZE);
+  else // If PSRAM is unavailable, keep island selection functional.
+    gfx->draw16bitRGBBitmapWithTranColor(CX - GATHER_ISLAND_SIZE / 2, GATHER_ISLAND_Y,
+        const_cast<uint16_t *>(GATHER_ISLAND_PIXELS[gatherIsland]), 0,
+        GATHER_ISLAND_SIZE, GATHER_ISLAND_SIZE);
+  gfx->fillRoundRect(45, 156, 52, 40, 10, UI_WHITE);
+  gfx->drawRoundRect(45, 156, 52, 40, 10, UI_INK);
+  gfx->fillRoundRect(369, 156, 52, 40, 10, UI_WHITE);
+  gfx->drawRoundRect(369, 156, 52, 40, 10, UI_INK);
   gfx->setTextColor(UI_INK);
   gfx->setTextSize(3);
-  gfx->setCursor(68, 164); gfx->print("<");
-  gfx->setCursor(376, 164); gfx->print(">");
+  gfx->setCursor(60, 164); gfx->print("<");
+  gfx->setCursor(384, 164); gfx->print(">");
 
-  // Centered divider button. Until gathering rules exist, do not award items.
+  // Centered divider button; rewards are preview-only until inventory exists.
   gfx->fillRoundRect(155, 274, 156, 42, 11, UI_BAR_OK);
   gfx->drawRoundRect(155, 274, 156, 42, 11, UI_INK);
   gfx->setTextColor(UI_BG_DAY);
   gfx->setTextSize(2);
   const char *gatherLabel = T(S_GATHER);
-  gfx->setCursor(CX - (int)strlen(gatherLabel) * 6, 278);
+  gfx->setCursor(CX - (int)strlen(gatherLabel) * 6, 286);
   gfx->print(gatherLabel);
-  gfx->setTextSize(1);
-  const char *soon = T(S_COMING_SOON);
-  gfx->setCursor(CX - (int)strlen(soon) * 3, 301);
-  gfx->print(soon);
 
-  const StrId berries[3] = { S_SHOP_ORAN, S_PECHA_BERRY, S_CHERI_BERRY };
   for (int i = 0; i < 3; i++) {
     int x = 73 + i * 111;
     gfx->fillRoundRect(x, 323, 98, 69, 10, UI_WHITE);
     gfx->drawRoundRect(x, 323, 98, 69, 10, UI_TRACK);
-    if (i == 0) drawButtonIcon48(ORAN_PIXELS, ORAN_PALETTE, x + 25, 325);
-    else if (i == 1) drawButtonIcon48(PECHA_PIXELS, PECHA_PALETTE, x + 25, 325);
-    else drawButtonIcon48(CHERI_PIXELS, CHERI_PALETTE, x + 25, 325);
-    const char *name = T(berries[i]);
-    gfx->setTextColor(UI_INK);
-    gfx->setTextSize(1);
-    gfx->setCursor(x + (98 - (int)strlen(name) * 6) / 2, 375);
-    gfx->print(name);
+    drawGatherBerry(i, x + 25, 333);
+  }
+  drawProfileBackButton();
+  flushStampedFrame();
+}
+
+// ---------- Gather journey and temporary rewards (no inventory writes) ----------
+void drawGatherJourney() {
+  uint32_t elapsed = millis() - gatherStartedAt;
+  GatherPhase phase = gatherPhase(elapsed);
+  ensureGatherIslandScaled();
+  gfx->fillScreen(UI_BG_DAY);
+  if (gatherJourneyIsland)
+    gfx->draw16bitRGBBitmapWithTranColor(CX - GATHER_JOURNEY_ISLAND_SIZE / 2, GATHER_ISLAND_Y,
+        gatherJourneyIsland, 0, GATHER_JOURNEY_ISLAND_SIZE, GATHER_JOURNEY_ISLAND_SIZE);
+  else // Allocation failure: still show the original island and complete the journey.
+    gfx->draw16bitRGBBitmapWithTranColor(CX - GATHER_ISLAND_SIZE / 2, GATHER_ISLAND_Y,
+        const_cast<uint16_t *>(GATHER_ISLAND_PIXELS[gatherIsland]), 0,
+        GATHER_ISLAND_SIZE, GATHER_ISLAND_SIZE);
+  int16_t x = gatherPetX(elapsed);
+  int groundY = 252;
+  if (pmd.loaded) {
+    if (phase == GATHER_HOP1 || phase == GATHER_HOP2 || phase == GATHER_HOP3) {
+      uint32_t hopTime = elapsed - gatherHopStart(phase);
+      if (pmd.has(PMD_HOP))
+        drawPmdAct(PMD_HOP, x, groundY, hopTime, false, false, 2);
+      else
+        drawPmdAct(PMD_IDLE, x, groundY - (hopTime < GATHER_HOP_MS / 2 ?
+                   hopTime : GATHER_HOP_MS - hopTime) / 18, hopTime, true, false, 2);
+    } else {
+      uint8_t act = (phase == GATHER_WALK_IN || phase == GATHER_WALK_RIGHT) ? PMD_WALKR : PMD_WALKL;
+      if (!pmd.has(act)) act = PMD_IDLE;
+      drawPmdAct(act, x, groundY, elapsed, true, false, 2);
+    }
+  } else {
+    // Sprite pack missing: retain a moving thumbnail so the journey remains visible.
+    const uint8_t *thumb = thumbs.get(pet.speciesId);
+    if (thumb) drawThumb(thumb, x - 37, groundY - 65 - 37, 2, false);
+  }
+  gfx->fillRoundRect(82, 329, 302, 62, 14, UI_WHITE);
+  gfx->drawRoundRect(82, 329, 302, 62, 14, UI_INK);
+  const char *progress = T(S_GATHER_PROGRESS);
+  int size = strlen(progress) > 22 ? 1 : 2;
+  gfx->setTextSize(size);
+  gfx->setTextColor(UI_INK);
+  gfx->setCursor(CX - (int)strlen(progress) * 3 * size, 352);
+  gfx->print(progress);
+  flushStampedFrame();
+}
+
+void drawGatherRewards() {
+  navDirty = false;
+  gfx->fillScreen(UI_BG_DAY);
+  const char *title = T(S_GATHER_REWARDS);
+  int size = strlen(title) > 21 ? 2 : 3;
+  gfx->setTextSize(size);
+  gfx->setTextColor(UI_INK);
+  gfx->setCursor(CX - (int)strlen(title) * 3 * size, 42);
+  gfx->print(title);
+  // One container, with earned icons packed left-to-right in a 3x3 layout.
+  gfx->fillRoundRect(77, 90, 312, 298, 16, UI_WHITE);
+  gfx->drawRoundRect(77, 90, 312, 298, 16, UI_TRACK);
+  for (int i = 0; i < GATHER_REWARD_SLOTS && gatherRewards[i] != 255; ++i) {
+    int x = 100 + (i % 3) * 94, y = 112 + (i / 3) * 92;
+    drawGatherBerry(gatherRewards[i], x, y);
   }
   drawProfileBackButton();
   flushStampedFrame();
@@ -3424,7 +3619,7 @@ void scheduleNextWild(uint32_t now) {
 
 bool mainScreenReadyForWild() {
   if (screenOff || pet.awaitingStarter() || pet.isEgg() || pet.sleeping || pet.ceremony) return false;
-  if (battleOpen || gameOpen || gameMenuOpen || navOpen || shopOpen || gatherOpen || profileOpen || sackOpen || cardOpen || galleryOpen || kbOpen || clockOpen || helpOpen) return false;
+  if (battleOpen || gameOpen || gameMenuOpen || navOpen || shopOpen || gatherOpen || gatherJourneyOpen || gatherRewardsOpen || profileOpen || sackOpen || cardOpen || galleryOpen || kbOpen || clockOpen || helpOpen) return false;
   if (feedMenuUntil || confirmUntil || choiceKind || bathUntil || petEventUntil) return false;
   if (pet.evolving() || pet.wantEvolveButton() || pet.canRunawayNow() || pet.wantFarewellButton()) return false;
   return true;
@@ -3464,7 +3659,7 @@ void scheduleNextPetEvent(uint32_t now) {
 
 bool mainScreenReadyForPetEvent() {
   if (screenOff || pet.awaitingStarter() || pet.isEgg() || pet.sleeping || pet.ceremony) return false;
-  if (battleOpen || gameOpen || gameMenuOpen || navOpen || shopOpen || gatherOpen || profileOpen || sackOpen || cardOpen || galleryOpen || kbOpen || clockOpen || helpOpen) return false;
+  if (battleOpen || gameOpen || gameMenuOpen || navOpen || shopOpen || gatherOpen || gatherJourneyOpen || gatherRewardsOpen || profileOpen || sackOpen || cardOpen || galleryOpen || kbOpen || clockOpen || helpOpen) return false;
   if (feedMenuUntil || confirmUntil || choiceKind || bathUntil || wildPromptUntil) return false;
   if (pet.evolving() || pet.wantEvolveButton() || pet.canRunawayNow() || pet.wantFarewellButton()) return false;
   return true;
@@ -3514,7 +3709,7 @@ void acceptPetEvent() {
 
 bool mainScreenReadyForShake() {
   if (screenOff || pet.awaitingStarter() || pet.isEgg() || pet.sleeping || pet.ceremony) return false;
-  if (battleOpen || gameOpen || gameMenuOpen || navOpen || shopOpen || gatherOpen || profileOpen || sackOpen || galleryOpen || kbOpen || clockOpen || helpOpen) return false;
+  if (battleOpen || gameOpen || gameMenuOpen || navOpen || shopOpen || gatherOpen || gatherJourneyOpen || gatherRewardsOpen || profileOpen || sackOpen || galleryOpen || kbOpen || clockOpen || helpOpen) return false;
   if (feedMenuUntil || confirmUntil || choiceKind || bathUntil) return false;
   if (pet.evolving()) return false;
   return true;
@@ -3526,7 +3721,7 @@ void maybeOfferMorning(uint32_t now) {
     return;
   }
   if (screenOff || pet.awaitingStarter() || pet.ceremony) return;
-  if (battleOpen || gameOpen || gameMenuOpen || navOpen || shopOpen || gatherOpen || profileOpen || sackOpen || cardOpen || galleryOpen || kbOpen || clockOpen || helpOpen) return;
+  if (battleOpen || gameOpen || gameMenuOpen || navOpen || shopOpen || gatherOpen || gatherJourneyOpen || gatherRewardsOpen || profileOpen || sackOpen || cardOpen || galleryOpen || kbOpen || clockOpen || helpOpen) return;
   if (feedMenuUntil || confirmUntil || choiceKind || bathUntil || wildPromptUntil || petEventUntil) return;
   if (currentDayPhase() != 0) return;
   if (!pet.takeMorningGreeting()) return;
