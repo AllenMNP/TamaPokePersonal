@@ -1,5 +1,6 @@
 #pragma once
 #include <stdint.h>
+#include "berry_catalog.h"
 
 // The preview journey is elapsed-time based so slow frames do not extend it.
 #define GATHER_DURATION_MS 20000UL
@@ -67,4 +68,17 @@ inline void rollGatherRewards(uint8_t (&slots)[GATHER_REWARD_SLOTS], Roll roll) 
   slots[count++] = (uint8_t)roll(3);
   for (uint8_t chance = 1; chance < GATHER_REWARD_SLOTS; ++chance)
     if (roll(100) < 50) slots[count++] = (uint8_t)roll(3);
+}
+
+// Resolve the same slots used by the results screen to persistent berry IDs.
+// The reward list is packed and 255 marks the first unused slot.
+inline uint8_t gatherEarnedBerries(const uint8_t (&slots)[GATHER_REWARD_SLOTS],
+                                   const uint8_t (&choices)[3],
+                                   uint8_t (&earned)[GATHER_REWARD_SLOTS]) {
+  uint8_t count = 0;
+  for (uint8_t slot : slots) {
+    if (slot == 255) break;
+    if (slot < 3 && choices[slot] < BERRY_COUNT) earned[count++] = choices[slot];
+  }
+  return count;
 }

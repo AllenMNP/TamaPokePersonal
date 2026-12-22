@@ -8,6 +8,7 @@
 #include "time_utils.h"
 #include "dayphase.h"
 #include "thumb_format.h"
+#include "gather_flow.h"
 
 uint32_t gMockMillis = 0;
 SerialMock Serial;
@@ -1344,7 +1345,32 @@ static void testExpeditionWalkingBonus() {
   EXPECT_EQ(blocked.claimExpedition(1900),EXP_ITEM_NONE);
 }
 
+static void testGatherBerryCountsAndLegacyRestore() {
+  Pet pet;
+  const uint8_t choices[3] = {oran, pecha, cheri};
+  uint8_t slots[GATHER_REWARD_SLOTS] = {0, 0, 1, 255, 255, 255, 255, 255, 255};
+  uint8_t rewards[GATHER_REWARD_SLOTS] = {};
+  uint8_t earnedCount = gatherEarnedBerries(slots, choices, rewards);
+  pet.addGatherBerries(rewards, earnedCount);
+  EXPECT_EQ(pet.berryCounts[oran], 2);
+  EXPECT_EQ(pet.berryCounts[pecha], 1);
+  EXPECT_EQ(pet.berryCounts[cheri], 0);
+  pet.berryCounts[oran] = UINT16_MAX;
+  pet.addGatherBerries(rewards, earnedCount);
+  EXPECT_EQ(pet.berryCounts[oran], UINT16_MAX);
+  EXPECT_EQ(pet.berryCounts[pecha], 2);
+  pet.addGatherBerries(nullptr, 1);
+  EXPECT_EQ(pet.berryCounts[pecha], 2);
+  uint8_t backup[Pet::BACKUP_MAX_BYTES] = {};
+  size_t size = pet.exportBackup(backup, sizeof(backup));
+  EXPECT_TRUE(size > 0);
+  EXPECT_TRUE(pet.importBackup(backup, size));
+  EXPECT_EQ(pet.berryCounts[oran], 0);
+  EXPECT_EQ(pet.berryCounts[pecha], 0);
+}
+
 int main() {
+  testGatherBerryCountsAndLegacyRestore();
   testExpeditionWalkingBonus();
   testEggHatchesChosenStarter();
   testBattleStatsUseBaseGenesLevelAndTraining();

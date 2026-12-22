@@ -6,7 +6,7 @@ BATTLE_TEST_OBJS = build/battle_tests.o build/battle.o
 
 .PHONY: test web-test clean
 
-test: build/pet_tests build/battle_tests build/guess_tests build/rps_tests build/rps_sprite_tests build/recall_tests build/gather_tests web-test
+test: build/pet_tests build/battle_tests build/guess_tests build/rps_tests build/rps_sprite_tests build/recall_tests build/gather_tests build/inventory_list_tests web-test
 	./build/pet_tests
 	./build/battle_tests
 	./build/guess_tests
@@ -14,6 +14,7 @@ test: build/pet_tests build/battle_tests build/guess_tests build/rps_tests build
 	./build/rps_sprite_tests
 	./build/recall_tests
 	./build/gather_tests
+	./build/inventory_list_tests
 
 web-test:
 	node web_serial_tests.mjs
@@ -62,6 +63,9 @@ build/recall_tests: recall_tests.cpp ../recall_game.h ../dex.h | build
 
 build/gather_tests: gather_tests.cpp ../gather_flow.h ../berry_catalog.h | build
 	$(CXX) $(CXXFLAGS) gather_tests.cpp -o $@
+
+build/inventory_list_tests: inventory_list_tests.cpp ../inventory_list.h ../berry_catalog.h | build
+	$(CXX) $(CXXFLAGS) inventory_list_tests.cpp -o $@
 
 clean:
 	rm -rf build

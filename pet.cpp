@@ -53,6 +53,9 @@ static ExpeditionItem stepRewardItemFor(uint8_t index) {
 
 void Pet::begin() {
   prefs.begin("tamapoke", false);
+  if (prefs.getBytesLength("berries") != sizeof(berryCounts) ||
+      prefs.getBytes("berries", berryCounts, sizeof(berryCounts)) != sizeof(berryCounts))
+    memset(berryCounts, 0, sizeof(berryCounts));
   bool hadSave = prefs.getBool("init", false);
   saveLoadedFromNvs = hadSave;
   saveCreatedThisBoot = !hadSave;
@@ -318,6 +321,8 @@ bool Pet::importBackup(const uint8_t *data, size_t length) {
   prefs.putBool("init", true);
   fullness=b.fullness;joy=b.joy;energy=b.energy;hygiene=b.hygiene;poops=b.poops;weight=b.weight;geneAtk=b.geneAtk;geneDef=b.geneDef;geneSpe=b.geneSpe;trAtk=b.trAtk;trDef=b.trDef;trSpe=b.trSpe;berryKnown=b.berryKnown;shiny=b.shiny;eggShiny=b.eggShiny;starterPick=b.starterPick;eggTaps=b.eggTaps;careMistakes=b.careMistakes;lastEnd=b.lastEnd;bond=b.bond;collectionFrame=b.collectionFrame;dailyGoalDone=b.dailyGoalDone;expeditionRewardItem=b.expeditionRewardItem;expeditionSite=b.expeditionSite;hoennSealMask=b.hoennSealMask & 7;stepDailyRewardMask=b.stepDailyRewardMask;stepMilestoneMask=b.stepMilestoneMask;pendingStepRewardMask=b.pendingStepRewardMask;shakeCountToday=b.shakeCountToday;walkJoyToday=b.walkJoyToday;walkJoyHour=b.walkJoyHour;walkBondToday=b.walkBondToday;evoDeclinedLv=b.evoDeclinedLv;
   speciesId=b.speciesId;eggTarget=b.eggTarget;ageMinutes=b.ageMinutes;lastSeenEpoch=b.lastSeenEpoch;lastCareDay=b.lastCareDay;lastPetInteractMinute=b.lastPetInteractMinute;dailyGoalDay=b.dailyGoalDay;expeditionEndEpoch=b.expeditionEndEpoch;stepDay=b.stepDay;stepsToday=b.stepsToday;stepsTotal=b.stepsTotal;lastMorningDay=b.lastMorningDay;shakeDay=b.shakeDay;walkDay=b.walkDay;walkHour=b.walkHour;evoDeclinedAge=b.evoDeclinedAge;streak=b.streak;bestStreak=b.bestStreak;medals=b.medals;totalMedals=b.totalMedals;lastMilestone=b.lastMilestone;gameHi=b.gameHi;strHi=b.strHi;catchHi=b.catchHi;memoHi=b.memoHi;cleanHi=b.cleanHi;typeHi=b.typeHi;battleWins=b.battleWins;battleLosses=b.battleLosses;battleStreak=b.battleStreak;bestBattleStreak=b.bestBattleStreak;dexRewardMask=b.dexRewardMask;
+  memset(berryCounts, 0, sizeof(berryCounts)); // legacy backups have no berry inventory
+  prefs.putBytes("berries", berryCounts, sizeof(berryCounts)); // clear any stale inventory on restore
   memcpy(dailyGoalType,b.dailyGoalType,sizeof(dailyGoalType));memcpy(dailyGoalProgress,b.dailyGoalProgress,sizeof(dailyGoalProgress));memcpy(itemCounts,b.itemCounts,sizeof(itemCounts));memcpy(dexReg,b.dexReg,sizeof(dexReg));memcpy(dexShinyReg,b.dexShinyReg,sizeof(dexShinyReg));memcpy(dexCaught,b.dexCaught,sizeof(dexCaught));memcpy(nick,b.nick,sizeof(nick));nick[sizeof(nick)-1]=0;ceremony=CER_NONE;if (collectionFrame >= unlockedCollectionFrameCount()) collectionFrame=0;save();return true;
 }
 
@@ -1600,6 +1605,21 @@ PetMood Pet::mood() const {
   if (eating()) return MOOD_EATING;
   if (lowestStat() < 25) return MOOD_SAD;
   return MOOD_HAPPY;
+}
+
+void Pet::addGatherBerries(const uint8_t *berryIds, uint8_t count) {
+  if (!berryIds || !count) return;
+  bool changed = false;
+  for (uint8_t i = 0; i < count; ++i) {
+    uint8_t id = berryIds[i];
+    if (id < BERRY_COUNT && berryCounts[id] < UINT16_MAX) {
+      berryCounts[id]++;
+      changed = true;
+    }
+  }
+  // One NVS write per journey, before showing results so power-off cannot
+  // lose rewards; no unrelated save keys are modified.
+  if (changed) prefs.putBytes("berries", berryCounts, sizeof(berryCounts));
 }
 
 void Pet::save() {

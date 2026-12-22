@@ -65,5 +65,15 @@ int main() {
   });
   for (int i = 0; i < 5; ++i) assert(slots[i] == 0);
   for (int i = 5; i < GATHER_REWARD_SLOTS; ++i) assert(slots[i] == 255);
+
+  // Reward slots are indices into the three selected island berries, not IDs.
+  const uint8_t choices[3] = {pamtre, oran, pecha};
+  uint8_t earned[GATHER_REWARD_SLOTS] = {};
+  slots[0] = 0; slots[1] = 2; slots[2] = 0; slots[3] = 255;
+  assert(gatherEarnedBerries(slots, choices, earned) == 3);
+  assert(earned[0] == pamtre && earned[1] == pecha && earned[2] == pamtre);
+  slots[1] = 3; // unexpected slot must not index past the island choices
+  assert(gatherEarnedBerries(slots, choices, earned) == 2);
+  assert(earned[0] == pamtre && earned[1] == pamtre);
   return 0;
 }

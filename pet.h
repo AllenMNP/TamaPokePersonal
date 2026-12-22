@@ -3,6 +3,7 @@
 #include <Preferences.h>
 #include "time_utils.h"
 #include "dex.h"
+#include "berry_catalog.h"
 
 // 1 tick = 1 minuto de juego. Baja este valor para probar mas rapido
 // (p. ej. 5000UL = las estadisticas caen 12x mas rapido).
@@ -160,6 +161,9 @@ public:
   uint8_t dailyGoalProgress[DAILY_GOAL_COUNT] = { 0, 0, 0 };
   uint8_t dailyGoalDone = 0;
   uint8_t itemCounts[EXP_ITEM_COUNT] = { 0 };
+  // Trainer berry inventory, separate from the existing expedition item slots.
+  uint16_t berryCounts[BERRY_COUNT] = {};
+  void addGatherBerries(const uint8_t *berryIds, uint8_t count);
   uint32_t expeditionEndEpoch = 0;
   uint8_t expeditionRewardItem = EXP_ITEM_NONE;
   uint8_t expeditionSite = EXP_SITE_NONE;
