@@ -1,4 +1,4 @@
-"""Offline checks for the misc microSD icon transfer paths."""
+"""Offline checks for microSD sprite/icon transfer paths."""
 import sys
 import tempfile
 import types
@@ -52,6 +52,18 @@ class MiscTransferTests(unittest.TestCase):
         self.assertEqual(port.commands[0], f'PUT fancyegg.rgb565 {misc.ICON_SIZE}\n'.encode())
         self.assertEqual(sum(map(len, port.commands[1:])), misc.ICON_SIZE)
 
+    def test_sprites_require_backward_walk(self):
+        path = misc.MONS / 'p258.bin'
+        misc.validate_walk_back(path)
+        with tempfile.TemporaryDirectory() as tmp:
+            invalid = Path(tmp) / 'p258.bin'
+            data = bytearray(path.read_bytes())
+            data[4] -= 1  # drop the final WalkBack action from the action count
+            invalid.write_bytes(data)
+            with self.assertRaisesRegex(ValueError, 'Missing backward walk'):
+                misc.validate_walk_back(invalid)
+        self.assertEqual(len(misc.sprite_files()), 772)
+
     def test_only_flags_and_default_selection(self):
         def collect(*args):
             sent = []
@@ -63,8 +75,10 @@ class MiscTransferTests(unittest.TestCase):
 
         self.assertEqual(collect('--ingredients-only'), misc.ingredient_files())
         self.assertEqual(collect('--berries-only'), misc.berry_files())
-        with patch.object(misc, 'sprite_files', return_value=[]):
-            self.assertEqual(collect(), misc.berry_files() + misc.ingredient_files())
+        with patch.object(misc, 'sprite_files', return_value=[misc.MONS / 'p258.bin']):
+            self.assertEqual(collect('--sprites-only'), [misc.MONS / 'p258.bin'])
+            self.assertEqual(collect(), [misc.MONS / 'p258.bin'] +
+                             misc.berry_files() + misc.ingredient_files())
 
 
 if __name__ == '__main__':

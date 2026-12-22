@@ -4,14 +4,17 @@
   python3 tools/send_misc_sprites.py --port /dev/cu.usbmodem2101
   python3 tools/send_misc_sprites.py --port /dev/cu.usbmodem2101 --berries-only
   python3 tools/send_misc_sprites.py --port /dev/cu.usbmodem2101 --ingredients-only
-  python3 tools/send_misc_sprites.py --port /dev/cu.usbmodem2101 --start-dex 258
+  python3 tools/send_misc_sprites.py --port /dev/cu.usbmodem2101 --sprites-only
+  python3 tools/send_misc_sprites.py --port /dev/cu.usbmodem2101 --sprites-only --start-dex 258
 
-Default sends sprites, berries, then ingredients. The only flags skip other types.
+Default sends sprites (including WalkBack), berries, then ingredients.
+The only flags skip other types.
 Requires pyserial and firmware supporting PUT. Does not send backgrounds or
 thumbnails. Restart the board after transfer to reload cached sprites.
 """
 import argparse
 import glob
+import struct
 from pathlib import Path
 import time
 
@@ -28,6 +31,35 @@ BERRY_NAMES = ("belue", "bluk", "cheri", "chesto", "durin", "figy", "grepa",
                "leppa", "lum", "mago", "oran", "pamtre", "pecha", "persim",
                "rawst", "sitrus", "wiki", "yache", "verybigmago")
 ICON_SIZE = 6 + 48 * 48 * 2
+WALK_BACK_ID = 16  # Must match PMD_WALK_BACK in sdmon.h.
+
+
+def validate_walk_back(path):
+    """Validate the packed action and full TPK2 structure before any transfer."""
+    blob = path.read_bytes()
+    if not 7 <= len(blob) <= 3 * 1024 * 1024 or blob[:4] != b"TPK2":
+        raise ValueError(f"Missing or invalid sprite: {path}")
+    actions, palette_size = struct.unpack_from("<BH", blob, 4)
+    pos = 7 + palette_size * 2
+    if palette_size > 256 or pos > len(blob):
+        raise ValueError(f"Invalid sprite palette: {path}")
+    found = False
+    for _ in range(actions):
+        if pos + 4 > len(blob):
+            raise ValueError(f"Truncated sprite actions: {path}")
+        aid, width, height, frames = struct.unpack_from("<BBBB", blob, pos)
+        pos += 4
+        size = frames * (2 + width * height)
+        if width == 0 or height == 0 or not 1 <= frames <= 24 or pos + size > len(blob):
+            raise ValueError(f"Invalid sprite action: {path}")
+        if aid == WALK_BACK_ID:
+            pixels = blob[pos + frames * 2:pos + size]
+            if found or all(pixel == 0xFF for pixel in pixels):
+                raise ValueError(f"Invalid backward walk: {path}")
+            found = True
+        pos += size
+    if not found or pos != len(blob):
+        raise ValueError(f"Missing backward walk or trailing sprite data: {path}")
 
 
 def sprite_files(start_dex=1):
@@ -38,11 +70,9 @@ def sprite_files(start_dex=1):
     for dex in range(start_dex, 387):
         for prefix in ("p", "ps"):
             path = MONS / f"{prefix}{dex:03d}.bin"
-            if not path.is_file() or not 7 <= path.stat().st_size <= 3 * 1024 * 1024:
-                raise ValueError(f"Missing or wrong-size sprite: {path}")
-            with path.open("rb") as source:
-                if source.read(4) != b"TPK2":
-                    raise ValueError(f"Invalid sprite header: {path}")
+            if not path.is_file():
+                raise ValueError(f"Missing sprite: {path}")
+            validate_walk_back(path)
             files.append(path)
     return files
 
@@ -101,12 +131,14 @@ def main(argv=None):
                       help="send only the 19 berry icons")
     only.add_argument("--ingredients-only", action="store_true",
                       help="send only the four Shop ingredient icons")
+    only.add_argument("--sprites-only", action="store_true",
+                      help="send only Pokémon sprites, including backward walking")
     args = parser.parse_args(argv)
     if not 1 <= args.start_dex <= 386:
         parser.error("--start-dex must be between 1 and 386")
     files = (([] if args.berries_only or args.ingredients_only else sprite_files(args.start_dex)) +
-             ([] if args.ingredients_only else berry_files()) +
-             ([] if args.berries_only else ingredient_files()))
+             ([] if args.ingredients_only or args.sprites_only else berry_files()) +
+             ([] if args.berries_only or args.sprites_only else ingredient_files()))
     ports = glob.glob("/dev/cu.usbmodem*")
     if not args.port and len(ports) != 1:
         parser.error("Specify --port (automatic detection requires exactly one /dev/cu.usbmodem* port)")

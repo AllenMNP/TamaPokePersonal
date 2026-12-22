@@ -22,6 +22,7 @@ enum : uint8_t {
   PMD_ATTACK, PMD_POSE, PMD_HOP, PMD_NOD, PMD_BREATH, PMD_SIT,
   // Optional side-facing actions (currently packed only for Mudkip #258).
   PMD_ATTACK_L, PMD_ATTACK_R, PMD_HURT_L, PMD_HURT_R,
+  PMD_WALK_BACK,  // straight away from the viewer (Walk sheet row 5, zero-based 4)
   PMD_NACTS
 };
 

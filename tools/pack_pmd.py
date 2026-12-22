@@ -13,7 +13,8 @@ Genera /mons/pNNN.bin (y psNNN.bin shiny) en formato TPK2 multi-accion:
     u8 data[w*h*nFrames]             (indices, 0xFF transparente)
 
 Acciones: 0 Idle, 1 WalkL, 2 WalkR, 3 Sleep, 4 Eat, 5 Hurt, 6 Attack,
-7 Pose, 8 Hop, 9 Nod, 10 DeepBreath, 11 Sit. Las que falten se omiten.
+7 Pose, 8 Hop, 9 Nod, 10 DeepBreath, 11 Sit, 12-15 Attack/Hurt lateral,
+16 WalkBack (hacia el fondo). Las que falten se omiten.
 
   python3 tools/pack_pmd.py             # todas las especies, normal + shiny
   python3 tools/pack_pmd.py 7 25        # dex concretos
@@ -39,7 +40,8 @@ MIN_MS = 70
 ALPHA_T = 128
 
 # (id, nombre de accion, fila del sheet) — fila None = 0 si solo hay una
-# direcciones del sheet: 0 abajo, 2 DERECHA, 6 IZQUIERDA (verificado en placa)
+# direcciones del sheet: 0 abajo, 2 DERECHA, 4 ARRIBA, 6 IZQUIERDA
+# (indices desde cero; la quinta fila, indice 4, mira directamente hacia atras)
 ACTIONS = [
     (0, 'Idle', 0),
     (1, 'Walk', 6),   # izquierda
@@ -53,6 +55,7 @@ ACTIONS = [
     (9, 'Nod', 0),
     (10, 'DeepBreath', 0),
     (11, 'Sit', 0),
+    (16, 'Walk', 4),  # straight backward/up (not diagonal row 5, zero-based)
 ]
 # Side-facing RPS actions for every species that has directional Attack/Hurt.
 # Keep original front-facing actions for battle and main-screen behavior.
@@ -128,7 +131,9 @@ def pack(dexnum, shiny=False):
             continue
         im = Image.open(png).convert('RGBA')
         rows = im.size[1] // fh
-        # Do not silently pack front-facing frames for an absent side action.
+        # Do not silently pack front-facing frames for absent directional actions.
+        if aid == 16 and rows <= row:
+            raise RuntimeError(f'{dexnum}: Walk sheet missing back-facing row 4')
         if aid >= 12 and rows <= row:
             continue
         r = row if rows > row else 0

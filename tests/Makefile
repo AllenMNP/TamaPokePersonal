@@ -7,6 +7,7 @@ BATTLE_TEST_OBJS = build/battle_tests.o build/battle.o
 .PHONY: test web-test clean
 
 test: build/pet_tests build/battle_tests build/guess_tests build/rps_tests build/rps_sprite_tests build/recall_tests build/gather_tests build/inventory_list_tests web-test
+	python3 pmd_walk_tests.py
 	./build/pet_tests
 	./build/battle_tests
 	./build/guess_tests
