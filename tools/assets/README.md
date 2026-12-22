@@ -27,6 +27,15 @@ keeps every GitHub-hosted file below the 100 MB limit.
 (`s` = shiny variant. `pack_pmd.py` also accepts individual Pokédex numbers,
 e.g. `python3 tools/pack_pmd.py 7 25`.)
 
+## Daycare scene
+
+`tools/assets/daycare.webp` is the supplied source artwork. Run
+`uv run --no-project --with pillow python tools/make_daycare_scene.py` to
+regenerate `tools/sdcard/daycare.rgb565`, then send only that scene with
+`python3 tools/send_scenes.py --port /dev/cu.usbmodem2101 --scene daycare`.
+The default `send_scenes.py` transfer includes Daycare alongside the six
+landscapes; Guess remains opt-in. Flash firmware with Daycare support separately.
+
 ## Binary formats
 
 Defined in the header of each packer and parsed in `sdmon.cpp`:
