@@ -4,6 +4,7 @@
 #include "time_utils.h"
 #include "dex.h"
 #include "berry_catalog.h"
+#include "ingredient_catalog.h"
 
 // 1 tick = 1 minuto de juego. Baja este valor para probar mas rapido
 // (p. ej. 5000UL = las estadisticas caen 12x mas rapido).
@@ -163,7 +164,13 @@ public:
   uint8_t itemCounts[EXP_ITEM_COUNT] = { 0 };
   // Trainer berry inventory, separate from the existing expedition item slots.
   uint16_t berryCounts[BERRY_COUNT] = {};
+  uint16_t ingredientCounts[INGREDIENT_COUNT] = {};
+  uint16_t coins = 0;
   void addGatherBerries(const uint8_t *berryIds, uint8_t count);
+  bool buyIngredient(uint8_t id, uint16_t quantity);
+#ifdef TAMAPOKE_LOCAL_TEST
+  void addTestCoins(uint16_t amount);
+#endif
   uint32_t expeditionEndEpoch = 0;
   uint8_t expeditionRewardItem = EXP_ITEM_NONE;
   uint8_t expeditionSite = EXP_SITE_NONE;

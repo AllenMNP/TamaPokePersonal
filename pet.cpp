@@ -5,7 +5,9 @@
 
 namespace {
 constexpr uint32_t BACKUP_MAGIC = 0x314B4254UL; // TBK1
-constexpr uint16_t BACKUP_VERSION = 2;
+constexpr uint16_t BACKUP_VERSION = 3;
+struct ShopData { uint16_t coins; uint16_t counts[INGREDIENT_COUNT]; };
+static_assert(sizeof(ShopData) == 2 + 2 * INGREDIENT_COUNT, "shop data must be packed");
 struct __attribute__((packed)) PetBackup {
   uint32_t magic; uint16_t version, length; uint32_t checksum;
   uint8_t fullness, joy, energy, hygiene, poops, weight, geneAtk, geneDef, geneSpe, trAtk, trDef, trSpe;
@@ -18,6 +20,7 @@ struct __attribute__((packed)) PetBackup {
   uint8_t expeditionMinutes;
   uint16_t expeditionSteps;
   uint8_t expeditionBonusItem;
+  uint16_t berryCounts[BERRY_COUNT], ingredientCounts[INGREDIENT_COUNT], coins;
 };
 static_assert(sizeof(PetBackup) <= Pet::BACKUP_MAX_BYTES, "backup buffer too small");
 uint32_t backupChecksum(const uint8_t *data, size_t length) { uint32_t v=2166136261UL; for(size_t i=0;i<length;i++) v=(v^data[i])*16777619UL; return v; }
@@ -56,6 +59,15 @@ void Pet::begin() {
   if (prefs.getBytesLength("berries") != sizeof(berryCounts) ||
       prefs.getBytes("berries", berryCounts, sizeof(berryCounts)) != sizeof(berryCounts))
     memset(berryCounts, 0, sizeof(berryCounts));
+  ShopData shop = {};
+  if (prefs.getBytesLength("shopdata") == sizeof(shop) &&
+      prefs.getBytes("shopdata", &shop, sizeof(shop)) == sizeof(shop)) {
+    coins = shop.coins <= SHOP_MAX_COINS ? shop.coins : 0;
+    memcpy(ingredientCounts, shop.counts, sizeof(ingredientCounts));
+  } else {
+    coins = 0;
+    memset(ingredientCounts, 0, sizeof(ingredientCounts));
+  }
   bool hadSave = prefs.getBool("init", false);
   saveLoadedFromNvs = hadSave;
   saveCreatedThisBoot = !hadSave;
@@ -70,6 +82,11 @@ void Pet::begin() {
 }
 
 void Pet::newEgg() {
+  // The wallet belongs to the current pet; keep the trainer's ingredients.
+  coins = 0;
+  ShopData shop = {coins, {}};
+  memcpy(shop.counts, ingredientCounts, sizeof(ingredientCounts));
+  prefs.putBytes("shopdata", &shop, sizeof(shop));
   ceremony = CER_NONE;
   ceremonyUntil = 0;
   neglectTicks = 0;
@@ -294,17 +311,21 @@ size_t Pet::exportBackup(uint8_t *out, size_t capacity) const {
   b.streak=streak;b.bestStreak=bestStreak;b.medals=medals;b.totalMedals=totalMedals;b.lastMilestone=lastMilestone;b.gameHi=gameHi;b.strHi=strHi;b.catchHi=catchHi;b.memoHi=memoHi;b.cleanHi=cleanHi;b.typeHi=typeHi;b.battleWins=battleWins;b.battleLosses=battleLosses;b.battleStreak=battleStreak;b.bestBattleStreak=bestBattleStreak;b.dexRewardMask=dexRewardMask;
   memcpy(b.dailyGoalType,dailyGoalType,sizeof(b.dailyGoalType));memcpy(b.dailyGoalProgress,dailyGoalProgress,sizeof(b.dailyGoalProgress));memcpy(b.itemCounts,itemCounts,sizeof(b.itemCounts));memcpy(b.dexReg,dexReg,sizeof(b.dexReg));memcpy(b.dexShinyReg,dexShinyReg,sizeof(b.dexShinyReg));memcpy(b.dexCaught,dexCaught,sizeof(b.dexCaught));memcpy(b.nick,nick,sizeof(b.nick));
   b.expeditionMinutes=expeditionMinutes; b.expeditionSteps=expeditionSteps; b.expeditionBonusItem=expeditionBonusItem;
+  memcpy(b.berryCounts, berryCounts, sizeof(berryCounts));
+  memcpy(b.ingredientCounts, ingredientCounts, sizeof(ingredientCounts)); b.coins=coins;
   b.checksum=0;b.checksum=backupChecksum(reinterpret_cast<const uint8_t*>(&b),sizeof(b));memcpy(out,&b,sizeof(b));return sizeof(b);
 }
 
 bool Pet::importBackup(const uint8_t *data, size_t length) {
-  constexpr size_t oldSize = sizeof(PetBackup) - 4;
-  if (!data || (length != sizeof(PetBackup) && length != oldSize && length != oldSize - 2)) return false;
+  constexpr size_t v2Size = offsetof(PetBackup, berryCounts);
+  constexpr size_t oldSize = v2Size - 4;
+  if (!data || (length != sizeof(PetBackup) && length != v2Size && length != oldSize && length != oldSize - 2)) return false;
   uint8_t raw[sizeof(PetBackup)] = {}; memcpy(raw, data, length);
   uint32_t sum; memcpy(&sum, raw + 8, 4); memset(raw + 8, 0, 4);
   uint16_t version, storedLength; memcpy(&version, raw + 4, 2); memcpy(&storedLength, raw + 6, 2);
   if (storedLength != length || sum != backupChecksum(raw, length) ||
-      (version == 2 ? length != sizeof(PetBackup) : version != 1 || length == sizeof(PetBackup))) return false;
+      (version == 3 ? length != sizeof(PetBackup) :
+       version == 2 ? length != v2Size : version != 1 || (length != oldSize && length != oldSize - 2))) return false;
   PetBackup b = {};
   if (length == oldSize - 2) {
     const size_t split = offsetof(PetBackup, expeditionSite);
@@ -313,16 +334,25 @@ bool Pet::importBackup(const uint8_t *data, size_t length) {
     b.expeditionSite = EXP_SITE_NONE;
   } else memcpy(&b, raw, length);
   if (version == 1) { b.expeditionMinutes=0; b.expeditionSteps=0; b.expeditionBonusItem=EXP_ITEM_NONE; }
+  if (version < 3) {
+    memset(b.berryCounts, 0, sizeof(b.berryCounts));
+    memset(b.ingredientCounts, 0, sizeof(b.ingredientCounts)); b.coins = 0;
+  }
   b.version=BACKUP_VERSION; b.length=sizeof(b); b.checksum=0;
   sum=backupChecksum(reinterpret_cast<const uint8_t*>(&b),sizeof(b));
   if (b.expeditionMinutes && (!expeditionStepGoal(b.expeditionMinutes) || b.expeditionBonusItem >= EXP_ITEM_COUNT || b.expeditionSteps > expeditionStepGoal(b.expeditionMinutes))) return false;
+  if (b.coins > SHOP_MAX_COINS) return false;
   if (b.magic!=BACKUP_MAGIC || b.version!=BACKUP_VERSION || b.length!=sizeof(b) || sum!=backupChecksum(reinterpret_cast<const uint8_t*>(&b),sizeof(b)) || b.speciesId < -1 || b.speciesId > DEX_COUNT || b.eggTarget < 1 || b.eggTarget > DEX_COUNT || (b.expeditionRewardItem != EXP_ITEM_NONE && b.expeditionRewardItem >= EXP_ITEM_COUNT) || (b.expeditionSite != EXP_SITE_NONE && b.expeditionSite >= EXPEDITION_SITE_COUNT)) return false;
   expeditionMinutes=b.expeditionMinutes; expeditionSteps=b.expeditionSteps; expeditionBonusItem=b.expeditionBonusItem;
   prefs.putBool("init", true);
   fullness=b.fullness;joy=b.joy;energy=b.energy;hygiene=b.hygiene;poops=b.poops;weight=b.weight;geneAtk=b.geneAtk;geneDef=b.geneDef;geneSpe=b.geneSpe;trAtk=b.trAtk;trDef=b.trDef;trSpe=b.trSpe;berryKnown=b.berryKnown;shiny=b.shiny;eggShiny=b.eggShiny;starterPick=b.starterPick;eggTaps=b.eggTaps;careMistakes=b.careMistakes;lastEnd=b.lastEnd;bond=b.bond;collectionFrame=b.collectionFrame;dailyGoalDone=b.dailyGoalDone;expeditionRewardItem=b.expeditionRewardItem;expeditionSite=b.expeditionSite;hoennSealMask=b.hoennSealMask & 7;stepDailyRewardMask=b.stepDailyRewardMask;stepMilestoneMask=b.stepMilestoneMask;pendingStepRewardMask=b.pendingStepRewardMask;shakeCountToday=b.shakeCountToday;walkJoyToday=b.walkJoyToday;walkJoyHour=b.walkJoyHour;walkBondToday=b.walkBondToday;evoDeclinedLv=b.evoDeclinedLv;
   speciesId=b.speciesId;eggTarget=b.eggTarget;ageMinutes=b.ageMinutes;lastSeenEpoch=b.lastSeenEpoch;lastCareDay=b.lastCareDay;lastPetInteractMinute=b.lastPetInteractMinute;dailyGoalDay=b.dailyGoalDay;expeditionEndEpoch=b.expeditionEndEpoch;stepDay=b.stepDay;stepsToday=b.stepsToday;stepsTotal=b.stepsTotal;lastMorningDay=b.lastMorningDay;shakeDay=b.shakeDay;walkDay=b.walkDay;walkHour=b.walkHour;evoDeclinedAge=b.evoDeclinedAge;streak=b.streak;bestStreak=b.bestStreak;medals=b.medals;totalMedals=b.totalMedals;lastMilestone=b.lastMilestone;gameHi=b.gameHi;strHi=b.strHi;catchHi=b.catchHi;memoHi=b.memoHi;cleanHi=b.cleanHi;typeHi=b.typeHi;battleWins=b.battleWins;battleLosses=b.battleLosses;battleStreak=b.battleStreak;bestBattleStreak=b.bestBattleStreak;dexRewardMask=b.dexRewardMask;
-  memset(berryCounts, 0, sizeof(berryCounts)); // legacy backups have no berry inventory
-  prefs.putBytes("berries", berryCounts, sizeof(berryCounts)); // clear any stale inventory on restore
+  memcpy(berryCounts, b.berryCounts, sizeof(berryCounts));
+  prefs.putBytes("berries", berryCounts, sizeof(berryCounts));
+  coins = b.coins; memcpy(ingredientCounts, b.ingredientCounts, sizeof(ingredientCounts));
+  ShopData shop = {coins, {}};
+  memcpy(shop.counts, ingredientCounts, sizeof(ingredientCounts));
+  prefs.putBytes("shopdata", &shop, sizeof(shop));
   memcpy(dailyGoalType,b.dailyGoalType,sizeof(dailyGoalType));memcpy(dailyGoalProgress,b.dailyGoalProgress,sizeof(dailyGoalProgress));memcpy(itemCounts,b.itemCounts,sizeof(itemCounts));memcpy(dexReg,b.dexReg,sizeof(dexReg));memcpy(dexShinyReg,b.dexShinyReg,sizeof(dexShinyReg));memcpy(dexCaught,b.dexCaught,sizeof(dexCaught));memcpy(nick,b.nick,sizeof(nick));nick[sizeof(nick)-1]=0;ceremony=CER_NONE;if (collectionFrame >= unlockedCollectionFrameCount()) collectionFrame=0;save();return true;
 }
 
@@ -1621,6 +1651,29 @@ void Pet::addGatherBerries(const uint8_t *berryIds, uint8_t count) {
   // lose rewards; no unrelated save keys are modified.
   if (changed) prefs.putBytes("berries", berryCounts, sizeof(berryCounts));
 }
+
+bool Pet::buyIngredient(uint8_t id, uint16_t quantity) {
+  if (id >= INGREDIENT_COUNT || quantity == 0 || quantity > SHOP_MAX_QUANTITY ||
+      (uint32_t)quantity * INGREDIENT_PRICE > coins ||
+      quantity > UINT16_MAX - ingredientCounts[id]) return false;
+  // Commit wallet and stock together in one NVS write so a power cut cannot
+  // charge the player without granting the item (or vice versa).
+  ShopData shop = {static_cast<uint16_t>(coins - quantity * INGREDIENT_PRICE), {}};
+  memcpy(shop.counts, ingredientCounts, sizeof(ingredientCounts));
+  shop.counts[id] += quantity;
+  if (prefs.putBytes("shopdata", &shop, sizeof(shop)) != sizeof(shop)) return false;
+  coins = shop.coins;
+  memcpy(ingredientCounts, shop.counts, sizeof(ingredientCounts));
+  return true;
+}
+
+#ifdef TAMAPOKE_LOCAL_TEST
+void Pet::addTestCoins(uint16_t amount) {
+  ShopData shop = {static_cast<uint16_t>(amount > SHOP_MAX_COINS - coins ? SHOP_MAX_COINS : coins + amount), {}};
+  memcpy(shop.counts, ingredientCounts, sizeof(ingredientCounts));
+  if (prefs.putBytes("shopdata", &shop, sizeof(shop)) == sizeof(shop)) coins = shop.coins;
+}
+#endif
 
 void Pet::save() {
   ticksSinceSave = 0;

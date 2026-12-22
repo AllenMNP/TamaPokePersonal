@@ -23,6 +23,7 @@
 #include "island_icons.h"
 #include "gather_flow.h"
 #include "berry_catalog.h"
+#include "ingredient_catalog.h"
 #include "inventory_list.h"
 #include "pokeball_icon.h"
 #include "sleep_icon.h"
@@ -145,8 +146,13 @@ uint32_t nextAmbientSoundAt = 0;
 bool gameOpen = false;
 bool gameMenuOpen = false;
 bool navOpen = false, shopOpen = false, gatherOpen = false, inventoryOpen = false;
+uint16_t *shopIngredientPixels = nullptr; // Four 48x48 icons cached in PSRAM
+uint8_t shopIngredientLoadedMask = 0;
+int8_t shopSelectedIngredient = -1;
+uint16_t shopQuantity = 1;
 int16_t inventoryScroll = 0, inventoryDragScroll = 0;
 bool inventoryDragged = false;
+uint8_t inventoryCategory = 0; // 0 = Berries, 1 = Ingredients
 uint16_t *inventoryBerryPixels = nullptr;
 uint32_t inventoryBerryLoadedMask = 0;
 #define INVENTORY_TOP 104
@@ -275,10 +281,13 @@ void renderSwipeProfilePages();
 void drawProfileBackButton();
 void drawNavPage();
 void drawShopPage();
+void drawShopPurchaseModal();
+void loadShopIngredients();
 void drawGatherPage();
 void drawGatherJourney();
 void drawGatherRewards();
 void drawInventoryPage();
+int inventoryMaxScroll();
 void loadInventoryBerryImages();
 void loadGatherBerries();
 void drawGatherBerry(uint8_t choice, int x, int y);
@@ -921,6 +930,17 @@ void handleSerial() {
     Serial.println();
     Serial.println("DONE");
 #ifdef TAMAPOKE_LOCAL_TEST
+  } else if (line.startsWith("SHOPCOINS ")) {
+    String amount = line.substring(10);
+    bool digits = amount.length() > 0;
+    for (unsigned i = 0; i < amount.length(); ++i)
+      if (!isDigit(amount[i])) digits = false;
+    if (!digits || amount.length() > 5 || amount.toInt() > SHOP_MAX_COINS) Serial.println("ERR");
+    else {
+      pet.addTestCoins((uint16_t)amount.toInt());
+      Serial.printf("coins=%u\n", pet.coins);
+      Serial.println("DONE");
+    }
   } else if (line == "BERRYFILES") {
     int valid = 0;
     for (int i = 0; i < BERRY_COUNT; ++i) {
@@ -1169,12 +1189,9 @@ void handleTouch() {
       if (scroll != navScroll) { navScroll = scroll; navDirty = true; }
     }
     if (inventoryOpen && !swallowGesture && tY0 >= INVENTORY_TOP && tY0 < INVENTORY_BOTTOM &&
-        abs(tYl - tY0) > 10 && abs(tXl - tX0) < 100) {
+        abs(tYl - tY0) > 10 && abs(tYl - tY0) > abs(tXl - tX0)) {
       inventoryDragged = true;
-      uint8_t ids[BERRY_COUNT];
-      uint8_t owned = ownedBerryIds(pet.berryCounts, ids);
-      int maxScroll = berryMaxScroll(owned, INVENTORY_BOTTOM - INVENTORY_TOP,
-                                     INVENTORY_ROW_STEP, INVENTORY_TILE_H);
+      int maxScroll = inventoryMaxScroll();
       int scroll = constrain((int)inventoryDragScroll + tY0 - tYl, 0, maxScroll);
       if (scroll != inventoryScroll) { inventoryScroll = scroll; navDirty = true; }
     }
@@ -1197,12 +1214,9 @@ void handleTouch() {
       if (scroll != navScroll) { navScroll = scroll; navDirty = true; }
     }
     if (inventoryOpen && !swallowGesture && tY0 >= INVENTORY_TOP && tY0 < INVENTORY_BOTTOM &&
-        abs(dy) > 10 && abs(dx) < 100) {
+        abs(dy) > 10 && abs(dy) > abs(dx)) {
       inventoryDragged = true;
-      uint8_t ids[BERRY_COUNT];
-      uint8_t owned = ownedBerryIds(pet.berryCounts, ids);
-      int maxScroll = berryMaxScroll(owned, INVENTORY_BOTTOM - INVENTORY_TOP,
-                                     INVENTORY_ROW_STEP, INVENTORY_TILE_H);
+      int maxScroll = inventoryMaxScroll();
       int scroll = constrain((int)inventoryDragScroll - dy, 0, maxScroll);
       if (scroll != inventoryScroll) { inventoryScroll = scroll; navDirty = true; }
     }
@@ -1291,6 +1305,17 @@ void onSwipeV(int dir, int16_t startY) {
 
 // deslizar: dir +1 = hacia la derecha
 void onSwipe(int dir, int16_t startX, int16_t endX) {
+  if (inventoryOpen) {
+    uint8_t category = inventoryCategoryAfterSwipe(inventoryCategory, dir, startX);
+    if (category != inventoryCategory) {
+      inventoryCategory = category;
+      inventoryScroll = 0;
+      navDirty = true;
+      lockTouchBrief();
+      sfxPlay(SFX_MENU);
+    }
+    return;
+  }
   if (helpOpen) {
     if (dir < 0 && helpPage + 1 < HELP_PAGE_COUNT) { helpPage++; helpDirty = true; }
     else if (dir > 0 && helpPage > 0) { helpPage--; helpDirty = true; }
@@ -1300,7 +1325,7 @@ void onSwipe(int dir, int16_t startX, int16_t endX) {
   if (pet.awaitingStarter()) return;  // bloqueado durante la eleccion de inicial
   if (wildPromptUntil && deadlineActive(millis(), wildPromptUntil)) return;
   if (wildPromptUntil) wildPromptUntil = 0;
-  if (gameMenuOpen || navOpen || shopOpen || gatherOpen || gatherJourneyOpen || gatherRewardsOpen || inventoryOpen) return;
+  if (gameMenuOpen || navOpen || shopOpen || gatherOpen || gatherJourneyOpen || gatherRewardsOpen) return;
   if (gameOpen || kbOpen || clockOpen || battleOpen) return;
   if (profileOpen) {
     if (dir < 0 && startX >= 300 && profilePage < 2) {
@@ -1559,6 +1584,8 @@ void onTap(int16_t x, int16_t y) {
       inventoryOpen = false;
       if (inventoryBerryPixels) { free(inventoryBerryPixels); inventoryBerryPixels = nullptr; }
       inventoryBerryLoadedMask = 0;
+      if (shopIngredientPixels) { free(shopIngredientPixels); shopIngredientPixels = nullptr; }
+      shopIngredientLoadedMask = 0;
       navOpen = true;
       navDirty = true;
       lockTouchBrief(); sfxPlay(SFX_TAP);
@@ -1580,6 +1607,20 @@ void onTap(int16_t x, int16_t y) {
     acceptPetEvent();
     return;
   }
+  if (shopOpen && shopSelectedIngredient >= 0) {
+    if (y >= 331 && y < 384 && x >= 82 && x < 222) {
+      shopSelectedIngredient = -1; sfxPlay(SFX_TAP);
+    } else if (y >= 331 && y < 384 && x >= 244 && x < 384) {
+      if (pet.buyIngredient((uint8_t)shopSelectedIngredient, shopQuantity)) {
+        shopSelectedIngredient = -1; sfxPlay(SFX_MENU);
+      } else sfxPlay(SFX_DENY);
+    } else if (y >= 245 && y < 304 && x >= 104 && x < 166 && shopQuantity > 1) {
+      --shopQuantity; sfxPlay(SFX_TAP);
+    } else if (y >= 245 && y < 304 && x >= 300 && x < 362 && shopQuantity < SHOP_MAX_QUANTITY) {
+      ++shopQuantity; sfxPlay(SFX_TAP);
+    }
+    lockTouchBrief(); navDirty = true; return;
+  }
   if (navOpen || shopOpen || gatherOpen) {
     if (x >= 168 && x < 298 && y >= 405 && y < 445) {
       if (shopOpen || gatherOpen) {
@@ -1588,10 +1629,23 @@ void onTap(int16_t x, int16_t y) {
           if (gatherBerryPixels) { free(gatherBerryPixels); gatherBerryPixels = nullptr; }
           gatherBerryLoadedMask = 0;
         }
+        if (shopOpen) {
+          if (shopIngredientPixels) { free(shopIngredientPixels); shopIngredientPixels = nullptr; }
+          shopIngredientLoadedMask = 0;
+        }
         shopOpen = false; gatherOpen = false; navOpen = true; navDirty = true;
       }
       else { navOpen = false; markUiDirty(); }
       lockTouchBrief(); sfxPlay(SFX_TAP);
+      return;
+    }
+    if (shopOpen && y >= 258 && y < 376) {
+      int row = (y - 258) / 64;
+      int col = x >= 241 && x < 371 ? 1 : x >= 103 && x < 233 ? 0 : -1;
+      if (col >= 0 && (y - 258) % 64 < 54) {
+        shopSelectedIngredient = row * 2 + col; shopQuantity = 1;
+        navDirty = true; lockTouchBrief(); sfxPlay(SFX_MENU);
+      }
       return;
     }
     if (gatherOpen && x >= 155 && x < 311 && y >= 274 && y < 316) {
@@ -1622,9 +1676,10 @@ void onTap(int16_t x, int16_t y) {
       int index = itemY / NAV_STEP;
       if (index < NAV_COUNT && itemY % NAV_STEP < NAV_TILE_H) {
         if (index == 0) { // Inventory
-          navOpen = false; inventoryOpen = true; inventoryScroll = 0;
+          navOpen = false; inventoryOpen = true; inventoryCategory = 0; inventoryScroll = 0;
           navDirty = true;
           loadInventoryBerryImages();
+          loadShopIngredients();
           lockTouchBrief(); sfxPlay(SFX_MENU);
         } else if (index == 1) { // Play
           navOpen = false; gameMenuOpen = true; gameMenuDirty = true;
@@ -1633,6 +1688,7 @@ void onTap(int16_t x, int16_t y) {
           navOpen = false;
           shopOpen = index == 3;
           gatherOpen = index == 4;
+          if (shopOpen) { shopSelectedIngredient = -1; loadShopIngredients(); }
           if (gatherOpen) {
             gatherIsland = 0;
             selectIslandBerries(gatherIsland, gatherBerryChoices, [](int n) { return random(n); });
@@ -2199,35 +2255,52 @@ void loadInventoryBerryImages() {
   }
 }
 
+int inventoryMaxScroll() {
+  uint8_t berries[BERRY_COUNT];
+  uint8_t ingredients[INGREDIENT_COUNT];
+  uint8_t owned = inventoryCategory == 0
+      ? ownedBerryIds(pet.berryCounts, berries)
+      : ownedIngredientIds(pet.ingredientCounts, ingredients);
+  return berryMaxScroll(owned, INVENTORY_BOTTOM - INVENTORY_TOP,
+                        INVENTORY_ROW_STEP, INVENTORY_TILE_H);
+}
+
 void drawInventoryPage() {
   navDirty = false;
   gfx->fillScreen(UI_BG_DAY);
-  uint8_t owned[BERRY_COUNT];
-  uint8_t count = ownedBerryIds(pet.berryCounts, owned);
+  uint8_t berries[BERRY_COUNT];
+  uint8_t ingredients[INGREDIENT_COUNT];
+  uint8_t count = inventoryCategory == 0
+      ? ownedBerryIds(pet.berryCounts, berries)
+      : ownedIngredientIds(pet.ingredientCounts, ingredients);
   for (int slot = 0; slot < count; ++slot) {
     int x = 70;
     int y = INVENTORY_TOP + slot * INVENTORY_ROW_STEP - inventoryScroll;
     if (y >= INVENTORY_BOTTOM || y + INVENTORY_TILE_H <= INVENTORY_TOP) continue;
-    uint8_t id = owned[slot];
+    uint8_t id = inventoryCategory == 0 ? berries[slot] : ingredients[slot];
     gfx->fillRoundRect(x, y, 326, INVENTORY_TILE_H, 10, UI_WHITE);
     gfx->drawRoundRect(x, y, 326, INVENTORY_TILE_H, 10, UI_TRACK);
-    if (inventoryBerryPixels && (inventoryBerryLoadedMask & (1UL << id)))
+    if (inventoryCategory == 0) {
+      if (inventoryBerryPixels && (inventoryBerryLoadedMask & (1UL << id)))
+        gfx->draw16bitRGBBitmapWithTranColor(x + 6, y + 15,
+            inventoryBerryPixels + id * 48 * 48, 0, 48, 48);
+      else if (id == oran) drawButtonIcon48(ORAN_PIXELS, ORAN_PALETTE, x + 6, y + 15);
+      else if (id == pecha) drawButtonIcon48(PECHA_PIXELS, PECHA_PALETTE, x + 6, y + 15);
+      else if (id == cheri) drawButtonIcon48(CHERI_PIXELS, CHERI_PALETTE, x + 6, y + 15);
+      else { gfx->setTextColor(UI_INK); gfx->setTextSize(2);
+             gfx->setCursor(x + 22, y + 31); gfx->print("?"); }
+    } else if (shopIngredientPixels && (shopIngredientLoadedMask & (1 << id)))
       gfx->draw16bitRGBBitmapWithTranColor(x + 6, y + 15,
-          inventoryBerryPixels + id * 48 * 48, 0, 48, 48);
-    else if (id == oran) drawButtonIcon48(ORAN_PIXELS, ORAN_PALETTE, x + 6, y + 15);
-    else if (id == pecha) drawButtonIcon48(PECHA_PIXELS, PECHA_PALETTE, x + 6, y + 15);
-    else if (id == cheri) drawButtonIcon48(CHERI_PIXELS, CHERI_PALETTE, x + 6, y + 15);
-    else {
-      gfx->setTextColor(UI_INK); gfx->setTextSize(2);
-      gfx->setCursor(x + 22, y + 31); gfx->print("?");
-    }
+          shopIngredientPixels + id * 48 * 48, 0, 48, 48);
+    else { gfx->setTextColor(UI_INK); gfx->setTextSize(2);
+           gfx->setCursor(x + 22, y + 31); gfx->print("?"); }
     char name[20];
-    snprintf(name, sizeof(name), "%s", BERRY_NAMES[id]);
+    snprintf(name, sizeof(name), "%s", inventoryCategory == 0 ? BERRY_NAMES[id] : INGREDIENT_NAMES[id]);
     name[0] = (char)toupper((unsigned char)name[0]);
     gfx->setTextColor(UI_INK); gfx->setTextSize(3);
     gfx->setCursor(x + 78, y + 12); gfx->print(name);
     gfx->setTextSize(2); gfx->setCursor(x + 78, y + 49);
-    gfx->printf("x%u", pet.berryCounts[id]);
+    gfx->printf("x%u", inventoryCategory == 0 ? pet.berryCounts[id] : pet.ingredientCounts[id]);
   }
   // Mask content outside the list viewport; keep the title and BACK fixed.
   gfx->fillRect(0, 0, 466, INVENTORY_TOP, UI_BG_DAY);
@@ -2236,13 +2309,72 @@ void drawInventoryPage() {
   const char *title = T(S_INVENTORY);
   gfx->setCursor(CX - (int)strlen(title) * 9, 29); gfx->print(title);
   gfx->setTextSize(2); gfx->setTextColor(UI_TRACK);
-  gfx->setCursor(CX - (int)strlen("BERRIES") * 6, 66); gfx->print("BERRIES");
+  const char *category = inventoryCategory == 0 ? "BERRIES" : "INGREDIENTS";
+  gfx->setCursor(CX - (int)strlen(category) * 6, 66); gfx->print(category);
   if (!count) {
     gfx->setTextColor(UI_TRACK); gfx->setTextSize(2);
     gfx->setCursor(CX - (int)strlen("EMPTY") * 6, 220); gfx->print("EMPTY");
   }
+  for (int i = 0; i < 2; ++i) {
+    int x = CX + (i == 0 ? -12 : 12);
+    if (i == inventoryCategory) gfx->fillCircle(x, 385, 5, UI_INK);
+    else gfx->drawCircle(x, 385, 4, UI_INK);
+  }
   drawProfileBackButton();
   flushStampedFrame();
+}
+
+void drawShopPurchaseModal() {
+  int id = shopSelectedIngredient;
+  gfx->fillRoundRect(62, 90, 342, 306, 18, UI_WHITE);
+  gfx->drawRoundRect(62, 90, 342, 306, 18, UI_INK);
+  gfx->setTextColor(UI_INK); gfx->setTextSize(3);
+  const char *name = INGREDIENT_NAMES[id];
+  gfx->setCursor(CX - (int)strlen(name) * 9, 105); gfx->print(name);
+  if (shopIngredientPixels && (shopIngredientLoadedMask & (1 << id)))
+    gfx->draw16bitRGBBitmapWithTranColor(108, 151,
+        shopIngredientPixels + id * 48 * 48, 0, 48, 48);
+  else {
+    gfx->setTextSize(2); gfx->setCursor(125, 166); gfx->print("?");
+  }
+  gfx->setTextSize(2);
+  gfx->setCursor(236, 152); gfx->print("PRICE");
+  gfx->setCursor(252, 180); gfx->printf("$%u", INGREDIENT_PRICE);
+  gfx->setCursor(174, 215); gfx->print("HOW MANY?");
+  gfx->fillRoundRect(104, 245, 62, 55, 9, UI_BG_DAY);
+  gfx->fillRoundRect(180, 245, 106, 55, 9, UI_BG_DAY);
+  gfx->fillRoundRect(300, 245, 62, 55, 9, UI_BG_DAY);
+  gfx->setCursor(128, 261); gfx->print("<");
+  char amount[8]; snprintf(amount, sizeof(amount), "%u", shopQuantity);
+  gfx->setCursor(233 - (int)strlen(amount) * 6, 261); gfx->print(amount);
+  gfx->setCursor(324, 261); gfx->print(">");
+  gfx->fillRoundRect(82, 331, 140, 53, 10, UI_BG_DAY);
+  gfx->fillRoundRect(244, 331, 140, 53, 10,
+                     (uint32_t)shopQuantity * INGREDIENT_PRICE <= pet.coins &&
+                     shopQuantity <= UINT16_MAX - pet.ingredientCounts[id] ? UI_BAR_OK : UI_TRACK);
+  gfx->setTextColor(UI_INK);
+  gfx->setCursor(116, 348); gfx->print("CANCEL");
+  gfx->setCursor(290, 348); gfx->print("BUY");
+}
+
+void loadShopIngredients() {
+  shopIngredientLoadedMask = 0;
+  if (!sdReady) return;
+  if (!shopIngredientPixels)
+    shopIngredientPixels = (uint16_t *)ps_malloc(4UL * 48 * 48 * sizeof(uint16_t));
+  if (!shopIngredientPixels) return;
+  for (int i = 0; i < 4; ++i) {
+    char path[32];
+    snprintf(path, sizeof(path), "/%s.rgb565", INGREDIENT_FILES[i]);
+    File f = SD_MMC.open(path, FILE_READ);
+    if (!f) continue;
+    uint8_t header[6];
+    bool valid = f.size() == 6 + 48 * 48 * 2 && f.read(header, sizeof(header)) == sizeof(header) &&
+                 memcmp(header, "TPIN\x30\x30", sizeof(header)) == 0;
+    if (valid && f.read((uint8_t *)(shopIngredientPixels + i * 48 * 48), 48 * 48 * 2) == 48 * 48 * 2)
+      shopIngredientLoadedMask |= (1 << i);
+    f.close();
+  }
 }
 
 void drawShopPage() {
@@ -2266,20 +2398,25 @@ void drawShopPage() {
                 thumb[0] * 2 <= 80 && thumb[1] * 2 <= 80 ? 2 : 1, false);
   }
 
-  // Four preview items in two rows and two columns in front of the register.
+  // Tap an ingredient to choose a quantity and buy it for $1 each.
   for (int i = 0; i < 4; i++) {
     int x = (i % 2) ? 241 : 103, y = 258 + (i / 2) * 64;
     gfx->fillRoundRect(x, y, 130, 54, 10, UI_WHITE);
     gfx->drawRoundRect(x, y, 130, 54, 10, UI_INK);
-    drawButtonIcon48(ORAN_PIXELS, ORAN_PALETTE, x + 3, y + 3);
+    if (shopIngredientPixels && (shopIngredientLoadedMask & (1 << i)))
+      gfx->draw16bitRGBBitmapWithTranColor(x + 3, y + 3,
+          shopIngredientPixels + i * 48 * 48, 0, 48, 48);
+    else {
+      gfx->setTextColor(UI_INK);
+      gfx->setTextSize(2);
+      gfx->setCursor(x + 20, y + 19); gfx->print("?");
+    }
     gfx->setTextColor(UI_INK);
-    gfx->setTextSize(1);
-    const char *name = T(S_SHOP_ORAN);
-    gfx->setCursor(x + 52, y + 23);
-    gfx->print(name);
+    gfx->setTextSize(2);
+    gfx->setCursor(x + 55, y + 19);
+    gfx->print(INGREDIENT_NAMES[i]);
   }
-  // Currency is still a placeholder: no purchase or save mutation exists yet.
-  // Put the sign beside the partner instead of above the scene.
+  // Put the balance beside the partner instead of above the scene.
   const int signX = partnerX + 120, signY = 150, signW = 120;
   gfx->fillRoundRect(signX, signY, signW, 62, 12, UI_WHITE);
   gfx->drawRoundRect(signX, signY, signW, 62, 12, UI_INK);
@@ -2288,9 +2425,12 @@ void drawShopPage() {
   const char *title = T(S_SHOP);
   gfx->setCursor(signX + (signW - (int)strlen(title) * 12) / 2, signY + 9);
   gfx->print(title);
-  gfx->setCursor(signX + (signW - 24) / 2, signY + 38);
-  gfx->print("$0");
+  char balance[12];
+  snprintf(balance, sizeof(balance), "$%u", pet.coins);
+  gfx->setCursor(signX + (signW - (int)strlen(balance) * 12) / 2, signY + 38);
+  gfx->print(balance);
   drawProfileBackButton();
+  if (shopSelectedIngredient >= 0) drawShopPurchaseModal();
   flushStampedFrame();
 }
 
@@ -5903,8 +6043,8 @@ void renderSwipeProfile() {
     gfx->print(missing);
   }
 
-  // Personality above a shared Level / Age row on the right.
-  const int detailsX = 252, ageX = 350;
+  // Personality, Level / Age and pet wallet stay beside the portrait.
+  const int detailsX = 252, ageX = 333;
   const char *personality = T(S_PERSONALITY);
   gfx->setTextColor(UI_TRACK);
   gfx->setTextSize(strlen(personality) > 12 ? 1 : 2);
@@ -5918,17 +6058,23 @@ void renderSwipeProfile() {
 
   gfx->setTextSize(2);
   gfx->setTextColor(UI_TRACK);
-  gfx->setCursor(detailsX, 215);
+  gfx->setCursor(detailsX, 178);
   gfx->print(T(S_PROFILE_LEVEL));
-  gfx->setCursor(ageX, 215);
+  gfx->setCursor(ageX, 178);
   gfx->print(T(S_PROFILE_AGE));
   gfx->setTextColor(UI_INK);
-  gfx->setCursor(detailsX, 246);
+  gfx->setCursor(detailsX, 201);
   gfx->print(pet.level());
   char days[24];
   snprintf(days, sizeof(days), "%lud", (unsigned long)(pet.ageMinutes / 1440));
-  gfx->setCursor(ageX, 246);
+  gfx->setCursor(ageX, 201);
   gfx->print(days);
+  gfx->setTextColor(UI_TRACK);
+  gfx->setCursor(detailsX, 224);
+  gfx->print(T(S_CURRENCY));
+  gfx->setTextColor(UI_INK);
+  gfx->setCursor(detailsX, 247);
+  gfx->printf("$%u", pet.coins);
 
   // Bond spans both the sprite and information columns.
   const int bondX = 82, bondW = 302;

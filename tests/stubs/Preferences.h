@@ -56,9 +56,10 @@ public:
     out[len - 1] = '\0';
   }
 
-  void putBytes(const char *key, const void *data, size_t len) {
+  size_t putBytes(const char *key, const void *data, size_t len) {
     const auto *bytes = static_cast<const uint8_t *>(data);
     blobs[key] = std::vector<uint8_t>(bytes, bytes + len);
+    return len;
   }
 
   size_t getBytesLength(const char *key) const {

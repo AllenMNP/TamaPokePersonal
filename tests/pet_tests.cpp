@@ -549,6 +549,9 @@ static void testLevelCapsAtOneHundred() {
 
 static void testCeremonyCompletesToNewEgg() {
   Pet pet = hatchedPet(6);
+#ifdef TAMAPOKE_LOCAL_TEST
+  pet.addTestCoins(7);
+#endif
   gMockMillis = 100;
   pet.startFarewell();
   EXPECT_EQ(pet.ceremony, CER_FAREWELL);
@@ -556,6 +559,7 @@ static void testCeremonyCompletesToNewEgg() {
   EXPECT_TRUE(pet.update(gMockMillis));
   EXPECT_TRUE(pet.isEgg());
   EXPECT_EQ(pet.lastEnd, CER_FAREWELL);
+  EXPECT_EQ(pet.coins, 0);
   gMockMillis = 0;
 }
 
@@ -1315,7 +1319,17 @@ static void testExpeditionWalkingBonus() {
 
   // Public 1.36.1 snapshot had no Hoenn fields and no appended walking fields.
   uint8_t bytes[Pet::BACKUP_MAX_BYTES];size_t n=p.exportBackup(bytes,sizeof(bytes));
-  std::vector<uint8_t> legacy(bytes,bytes+n-4);
+  // Strip the v3 wallet/inventory trailer to construct a v2 snapshot.
+  const size_t v2Size = n - (BERRY_COUNT + INGREDIENT_COUNT + 1) * sizeof(uint16_t);
+  std::vector<uint8_t> v2(bytes, bytes + v2Size);
+  v2[4]=2; v2[5]=0; v2[6]=v2.size()&255; v2[7]=v2.size()>>8;
+  memset(v2.data()+8,0,4); uint32_t v2Hash=2166136261UL;
+  for(uint8_t b:v2) v2Hash=(v2Hash^b)*16777619UL;
+  memcpy(v2.data()+8,&v2Hash,4);
+  Pet v2Restored;
+  EXPECT_TRUE(v2Restored.importBackup(v2.data(),v2.size()));
+  EXPECT_EQ(v2Restored.coins,0); EXPECT_EQ(v2Restored.ingredientCounts[apple],0);
+  std::vector<uint8_t> legacy(bytes, bytes + v2Size - 4);
   legacy.erase(legacy.begin()+35,legacy.begin()+37);
   legacy[4]=1;legacy[5]=0;legacy[6]=legacy.size()&255;legacy[7]=legacy.size()>>8;
   memset(legacy.data()+8,0,4);uint32_t hash=2166136261UL;
@@ -1329,7 +1343,7 @@ static void testExpeditionWalkingBonus() {
   late.applyWalk(250,1899);late.itemCounts[EXP_ITEM_ENERGY]=EXP_ITEM_MAX;late.energy=95;
   EXPECT_TRUE(late.claimExpedition(1900)!=EXP_ITEM_NONE);EXPECT_EQ(late.energy,100);
   // A newer/unknown backup version is rejected even with a correct checksum.
-  n=p.exportBackup(bytes,sizeof(bytes)); bytes[4]=3; bytes[5]=0;
+  n=p.exportBackup(bytes,sizeof(bytes)); bytes[4]=4; bytes[5]=0;
   memset(bytes+8,0,4); hash=2166136261UL;
   for(size_t i=0;i<n;++i) hash=(hash^bytes[i])*16777619UL;
   memcpy(bytes+8,&hash,4);
@@ -1343,6 +1357,56 @@ static void testExpeditionWalkingBonus() {
   blocked.itemCounts[blocked.expeditionRewardItem]--;
   EXPECT_TRUE(blocked.claimExpedition(1900)!=EXP_ITEM_NONE);
   EXPECT_EQ(blocked.claimExpedition(1900),EXP_ITEM_NONE);
+}
+
+static void testShopPurchaseAndBackup() {
+  Pet pet;
+  EXPECT_EQ(pet.coins, 0);
+  EXPECT_TRUE(!pet.buyIngredient(apple, 1));
+  EXPECT_TRUE(!pet.buyIngredient(INGREDIENT_COUNT, 1));
+  EXPECT_TRUE(!pet.buyIngredient(apple, 0));
+  EXPECT_TRUE(!pet.buyIngredient(apple, 100));
+#ifdef TAMAPOKE_LOCAL_TEST
+  pet.addTestCoins(3);
+  EXPECT_EQ(pet.coins, 3);
+  EXPECT_TRUE(pet.buyIngredient(apple, 2));
+  EXPECT_EQ(pet.coins, 1);
+  EXPECT_EQ(pet.ingredientCounts[apple], 2);
+  EXPECT_TRUE(!pet.buyIngredient(cacao, 2));
+  EXPECT_EQ(pet.coins, 1);
+  EXPECT_EQ(pet.ingredientCounts[cacao], 0);
+  EXPECT_TRUE(pet.buyIngredient(cacao, 1));
+  EXPECT_EQ(pet.coins, 0);
+  EXPECT_TRUE(!pet.buyIngredient(egg, 1));
+  EXPECT_EQ(pet.ingredientCounts[egg], 0);
+  pet.addTestCoins(9999);
+  EXPECT_EQ(pet.coins, SHOP_MAX_COINS);
+#endif
+  pet.berryCounts[oran] = 4;
+  uint8_t backup[Pet::BACKUP_MAX_BYTES] = {};
+  size_t n = pet.exportBackup(backup, sizeof(backup));
+  Pet restored;
+  EXPECT_TRUE(restored.importBackup(backup, n));
+  EXPECT_EQ(restored.berryCounts[oran], 4);
+  EXPECT_EQ(restored.ingredientCounts[apple], pet.ingredientCounts[apple]);
+  EXPECT_EQ(restored.coins, pet.coins);
+  EXPECT_EQ(restored.ingredientCounts[cacao], pet.ingredientCounts[cacao]);
+  restored.ingredientCounts[apple] = 0;
+  restored.coins = 0;
+  restored.begin();
+  EXPECT_EQ(restored.ingredientCounts[apple], pet.ingredientCounts[apple]);
+  EXPECT_EQ(restored.coins, pet.coins);
+  EXPECT_TRUE(!restored.importBackup(backup, n - 1));
+  pet.ingredientCounts[egg] = UINT16_MAX;
+  EXPECT_TRUE(!pet.buyIngredient(egg, 1));
+
+  // Starting a new pet clears its wallet without deleting shared inventory.
+  restored.newEgg();
+  EXPECT_EQ(restored.coins, 0);
+  EXPECT_EQ(restored.ingredientCounts[apple], pet.ingredientCounts[apple]);
+  restored.begin();
+  EXPECT_EQ(restored.coins, 0);
+  EXPECT_EQ(restored.ingredientCounts[apple], pet.ingredientCounts[apple]);
 }
 
 static void testGatherBerryCountsAndLegacyRestore() {
@@ -1365,11 +1429,12 @@ static void testGatherBerryCountsAndLegacyRestore() {
   size_t size = pet.exportBackup(backup, sizeof(backup));
   EXPECT_TRUE(size > 0);
   EXPECT_TRUE(pet.importBackup(backup, size));
-  EXPECT_EQ(pet.berryCounts[oran], 0);
-  EXPECT_EQ(pet.berryCounts[pecha], 0);
+  EXPECT_EQ(pet.berryCounts[oran], UINT16_MAX);
+  EXPECT_EQ(pet.berryCounts[pecha], 2);
 }
 
 int main() {
+  testShopPurchaseAndBackup();
   testGatherBerryCountsAndLegacyRestore();
   testExpeditionWalkingBonus();
   testEggHatchesChosenStarter();
