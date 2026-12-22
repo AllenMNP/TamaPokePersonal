@@ -14,6 +14,7 @@
 #include <Preferences.h>
 #include <esp_sleep.h>
 #include <SD_MMC.h>
+#include <time.h>
 #include "Arduino_GFX_Library.h"
 #include "TouchDrvCSTXXX.hpp"
 #include "pin_config.h"
@@ -33,6 +34,11 @@
 #include "dex.h"
 #include "pet.h"
 #include "sdmon.h"
+#include "daycare_visit.h"
+#include "daycare_selection.h"
+#include "daycare_spacing.h"
+#include "daycare_policy.h"
+#include "rest_standby.h"
 #include "guess_game.h"
 #include "rps_game.h"
 #include "rps_sprite.h"
@@ -79,6 +85,10 @@ PmdMon pmd;         // sprite PMD multi-accion (pantalla principal)
 PmdMon evoPmd;      // forma anterior, solo durante el parpadeo de evolucion
 PmdMon wildPmd;     // rival salvaje en la pantalla de combate
 PmdMon rpsPmd;      // optional opponent in RPS (fallback: player's sprite)
+PmdMon daycareMons[4]; // blue, orange, yellow, pink; loaded only while Daycare is open
+uint16_t daycareDex[4] = {};
+uint32_t daycareAnimStart = 0;
+int16_t daycareOrangeX = 99;
 RpsBounds rpsPlayerBounds[PMD_NACTS], rpsOpponentBounds[PMD_NACTS];
 uint8_t rpsPlayerScale = 3, rpsOpponentScale = 3;
 int16_t monFor = -2;
@@ -146,6 +156,14 @@ uint32_t nextAmbientSoundAt = 0;
 bool gameOpen = false;
 bool gameMenuOpen = false;
 bool navOpen = false, shopOpen = false, gatherOpen = false, inventoryOpen = false, daycareOpen = false;
+bool daycareOfferOpen = false;
+uint16_t *sleepScenePixels = nullptr;
+bool sleepSceneTried = false;
+#define DAYCARE_OFFER_BUTTON_Y 335
+#define DAYCARE_OFFER_BUTTON_H 50
+#define DAYCARE_OFFER_BUTTON_W 155
+#define DAYCARE_OFFER_BACK_X 72
+#define DAYCARE_OFFER_ACCEPT_X 238
 uint16_t *daycarePixels = nullptr;
 uint16_t *shopIngredientPixels = nullptr; // Four 48x48 icons cached in PSRAM
 uint8_t shopIngredientLoadedMask = 0;
@@ -282,6 +300,10 @@ void renderSwipeProfilePages();
 void drawProfileBackButton();
 void drawNavPage();
 void drawDaycarePage();
+void drawDaycareOffer();
+void drawRestStandby();
+void openDaycare();
+void closeDaycare();
 void drawShopPage();
 void drawShopPurchaseModal();
 void loadShopIngredients();
@@ -433,9 +455,11 @@ const char *screenName() {
   if (gatherOpen) return "gather";
   if (inventoryOpen) return "inventory";
   if (daycareOpen) return "daycare";
+  if (daycareOfferOpen) return "daycare-offer";
   if (shopOpen) return "shop";
   if (navOpen) return "navigation";
   if (gameMenuOpen) return "game-menu";
+  if (pet.sleeping && !pet.isEgg() && !pet.ceremony) return "rest-standby";
   return screenOff ? "screen-off" : "main";
 }
 
@@ -449,7 +473,8 @@ bool staticScreenClean() {
   if (cardOpen) return !cardDirty;
   if (gameMenuOpen) return !gameMenuDirty;
   if (gatherJourneyOpen) return false;
-  if (navOpen || gatherOpen || gatherRewardsOpen || inventoryOpen || daycareOpen) return !navDirty;
+  if (navOpen || gatherOpen || gatherRewardsOpen || inventoryOpen) return !navDirty;
+  if (daycareOfferOpen) return false; // balance and closing time can change
   if (shopOpen) return false;  // partner's idle sprite animates
   return false;
 }
@@ -567,7 +592,9 @@ uint16_t renderIntervalMs() {
   if (profileOpen) return powerSave ? 350 : 160;
   if (gatherJourneyOpen) return powerSave ? 190 : 100;
   if (shopOpen) return powerSave ? 350 : 190;
-  if (navOpen) return powerSave ? 120 : 60;
+  if (daycareOpen) return powerSave ? 300 : 180;
+  if (pet.sleeping && !pet.isEgg()) return powerSave ? 350 : 200;
+  if (navOpen || daycareOfferOpen) return powerSave ? 120 : 60;
   if (inventoryOpen) return powerSave ? 120 : 60;
   if (galleryOpen || cardOpen || kbOpen || clockOpen || helpOpen || gameMenuOpen || gatherOpen || gatherRewardsOpen) return powerSave ? 650 : 320;
   if (!powerSave) return 100;
@@ -584,7 +611,7 @@ bool lightSleepAllowed(uint32_t now) {
   if (gameOpen || sackOpen || battleOpen || bathUntil) return false;
   if (pet.awaitingStarter() || feedMenuUntil || confirmUntil || choiceKind || wildPromptUntil || petEventUntil) return false;
   if (pet.evolving() || pet.ceremony || pet.eating() || pet.showHeart()) return false;
-  if (galleryOpen || cardOpen || profileOpen || kbOpen || clockOpen || helpOpen || gameMenuOpen || navOpen || shopOpen || gatherOpen || gatherJourneyOpen || gatherRewardsOpen || inventoryOpen || daycareOpen) return false;
+  if (galleryOpen || cardOpen || profileOpen || kbOpen || clockOpen || helpOpen || gameMenuOpen || navOpen || shopOpen || gatherOpen || gatherJourneyOpen || gatherRewardsOpen || inventoryOpen || daycareOpen || daycareOfferOpen) return false;
   return true;
 }
 
@@ -621,6 +648,13 @@ void maybeLightSleep(uint32_t now) {
 void loop() {
   uint32_t now = millis();
   uint32_t loopStart = now;
+  // The RTC deadline must be observed even while the Daycare page is open.
+  static uint32_t lastDaycareClockPoll = 0;
+  if (pet.daycareEndEpoch && now - lastDaycareClockPoll >= 1000UL) {
+    lastDaycareClockPoll = now;
+    uint32_t epoch = rtcEpoch();
+    if (epoch) pet.lastSeenEpoch = epoch;
+  }
   bool petChanged = pet.update(now);
   if (petChanged && cardOpen && cardPage != 7) cardDirty = true;
 
@@ -787,10 +821,13 @@ void updateBrightness(uint32_t now) {
     lastInteract = now;
   }
   uint32_t idle = now - lastInteract;
-  dimStage = (idle > 300000) ? 2 : (idle > 90000) ? 1 : 0;
-  uint8_t target = pet.sleeping ? 25 : (usbPresent() ? 180 : 145);
-  if (dimStage == 1) target = pet.sleeping ? 10 : 60;
-  else if (dimStage == 2) target = 8;
+  // Rest standby uses a fixed moderate brightness immediately, without an
+  // initial full-bright interval. Other screens retain normal idle dimming.
+  // A short PWR press still turns the display fully off.
+  dimStage = pet.sleeping ? 0 : (idle > 300000) ? 2 : (idle > 90000) ? 1 : 0;
+  uint8_t target = pet.sleeping ? 60 : (usbPresent() ? 180 : 145);
+  if (!pet.sleeping && dimStage == 1) target = 60;
+  else if (!pet.sleeping && dimStage == 2) target = 8;
   if (screenOff) target = 0;
   static uint8_t current = 255;
   if (target != current) {
@@ -1271,13 +1308,14 @@ void onSwipeV(int dir, int16_t startY) {
   if (pet.awaitingStarter()) return;  // bloqueado durante la eleccion de inicial
   if (wildPromptUntil && deadlineActive(millis(), wildPromptUntil)) return;
   if (wildPromptUntil) wildPromptUntil = 0;
-  if (gameMenuOpen || navOpen || shopOpen || gatherOpen || gatherJourneyOpen || gatherRewardsOpen || inventoryOpen || daycareOpen) return;
+  if (gameMenuOpen || navOpen || shopOpen || gatherOpen || gatherJourneyOpen || gatherRewardsOpen || inventoryOpen || daycareOpen || daycareOfferOpen) return;
   if (gameOpen || galleryOpen || kbOpen || sackOpen || battleOpen || pet.ceremony) return;
   if (clockOpen) { clockOpen = false; markUiDirty(); lockTouchBrief(); sfxPlay(SFX_TAP); return; }
   if (cardOpen) {
     if (dir < 0) { cardOpen = false; expeditionTrainChoiceOpen = false; markUiDirty(); lockTouchBrief(); sfxPlay(SFX_TAP); }  // arriba cierra la ficha
     return;
   }
+  if (pet.sleeping && !pet.isEgg() && !pet.ceremony) return;
   // The lower panel has its own gestures. Swipes elsewhere retain their
   // original behavior (up = profile, down = clock/settings).
   if (!pet.isEgg() && !confirmUntil && !feedMenuUntil && !choiceKind) {
@@ -1328,7 +1366,7 @@ void onSwipe(int dir, int16_t startX, int16_t endX) {
   if (pet.awaitingStarter()) return;  // bloqueado durante la eleccion de inicial
   if (wildPromptUntil && deadlineActive(millis(), wildPromptUntil)) return;
   if (wildPromptUntil) wildPromptUntil = 0;
-  if (gameMenuOpen || navOpen || shopOpen || gatherOpen || gatherJourneyOpen || gatherRewardsOpen || daycareOpen) return;
+  if (gameMenuOpen || navOpen || shopOpen || gatherOpen || gatherJourneyOpen || gatherRewardsOpen || daycareOpen || daycareOfferOpen) return;
   if (gameOpen || kbOpen || clockOpen || battleOpen) return;
   if (profileOpen) {
     if (dir < 0 && startX >= 300 && profilePage < 2) {
@@ -1354,6 +1392,7 @@ void onSwipe(int dir, int16_t startX, int16_t endX) {
     }
     return;
   }
+  if (pet.sleeping && !pet.isEgg() && !pet.ceremony) return;
   // A left swipe beginning on the right side opens the Pokemon profile.
   // The touch controller may not report the extreme edge of the round display;
   // the swipe distance is already checked in handleTouch().
@@ -1481,6 +1520,17 @@ void onTap(int16_t x, int16_t y) {
     return;
   }
   if (pet.ceremony) return;  // durante la despedida no hay botones
+  // Standby is exited by a tap; it must not accidentally trigger a main-screen button.
+  if (pet.sleeping && !profileOpen && !cardOpen && !navOpen && !daycareOpen &&
+      !daycareOfferOpen && !gameMenuOpen && !shopOpen && !gatherOpen && !inventoryOpen) {
+    pet.toggleLight();
+    if (sleepScenePixels) { free(sleepScenePixels); sleepScenePixels = nullptr; }
+    sleepSceneTried = false;
+    markUiDirty();
+    lockTouchBrief();
+    sfxPlay(SFX_TAP);
+    return;
+  }
   if (profileOpen) {
     if (x >= 168 && x < 298 && y >= 405 && y < 445) {
       profileOpen = false;
@@ -1582,10 +1632,26 @@ void onTap(int16_t x, int16_t y) {
     battleTap(x, y);
     return;
   }
+  if (daycareOfferOpen) {
+    if (y >= DAYCARE_OFFER_BUTTON_Y && y < DAYCARE_OFFER_BUTTON_Y + DAYCARE_OFFER_BUTTON_H &&
+        x >= DAYCARE_OFFER_BACK_X && x < DAYCARE_OFFER_BACK_X + DAYCARE_OFFER_BUTTON_W) {
+      daycareOfferOpen = false; navOpen = true; navDirty = true;
+      lockTouchBrief(); sfxPlay(SFX_TAP);
+    } else if (y >= DAYCARE_OFFER_BUTTON_Y && y < DAYCARE_OFFER_BUTTON_Y + DAYCARE_OFFER_BUTTON_H &&
+               x >= DAYCARE_OFFER_ACCEPT_X && x < DAYCARE_OFFER_ACCEPT_X + DAYCARE_OFFER_BUTTON_W) {
+      uint32_t nowEpoch = rtcEpoch();
+      if (pet.startDaycare(nowEpoch)) {
+        daycareOfferOpen = false;
+        openDaycare();
+        navDirty = true; lockTouchBrief(); sfxPlay(SFX_MENU);
+      } else { navDirty = true; lockTouchBrief(); sfxPlay(SFX_DENY); }
+    }
+    return;
+  }
   if (daycareOpen) {
     if (x >= 168 && x < 298 && y >= 405 && y < 445) {
-      daycareOpen = false;
-      if (daycarePixels) { free(daycarePixels); daycarePixels = nullptr; }
+      pet.retrieveDaycare(rtcEpoch());
+      closeDaycare();
       navDirty = true;
       markUiDirty();
       lockTouchBrief(); sfxPlay(SFX_TAP);
@@ -1698,7 +1764,10 @@ void onTap(int16_t x, int16_t y) {
           navOpen = false; gameMenuOpen = true; gameMenuDirty = true;
           lockTouchBrief(); sfxPlay(SFX_MENU);
         } else if (index == 5) { // Daycare
-          navOpen = false; daycareOpen = true; navDirty = true;
+          navOpen = false;
+          if (pet.inDaycare(rtcEpoch())) openDaycare();
+          else daycareOfferOpen = true;
+          navDirty = true;
           lockTouchBrief(); sfxPlay(SFX_MENU);
         } else if (index == 3 || index == 4) { // Shop or Gather
           navOpen = false;
@@ -1849,6 +1918,7 @@ void onTap(int16_t x, int16_t y) {
         sfxPlay(SFX_MENU);
       } else if (i == 2) {
         pet.toggleLight();
+        sleepSceneTried = false;
       } else {
         startBath();
       }
@@ -1917,11 +1987,154 @@ uint16_t *loadDayScene(const char *path, const char *magic) {
   file.close();
   return pixels;
 }
+// Normal Gen 1-3 TPK2 files already have left/right Walk, Sleep and front
+// Idle. Shuffle once per visit, skip legendary species, and load four distinct
+// species; animate the walkers in place and space them by their visible bounds.
+void openDaycare() {
+  daycareOpen = true;
+  if (!daycarePixels) daycarePixels = loadDayScene("/daycare.rgb565", "DCAY");
+  uint16_t order[DEX_COUNT];
+  for (uint16_t i = 0; i < DEX_COUNT; ++i) order[i] = i + 1;
+  for (uint16_t i = DEX_COUNT - 1; i > 0; --i) {
+    uint16_t j = random(i + 1);
+    uint16_t tmp = order[i]; order[i] = order[j]; order[j] = tmp;
+  }
+  uint16_t next = 0;
+  for (uint8_t slot = 0; slot < 4; ++slot) {
+    daycareMons[slot].unload();
+    daycareDex[slot] = 0;
+    const uint8_t needed = slot == 0 ? PMD_WALKR : slot == 1 ? PMD_WALKL :
+                           slot == 2 ? PMD_SLEEP : PMD_IDLE;
+    // Missing or oversized files may fail to load; bound SD retries on a
+    // damaged card so opening Daycare never scans the entire Dex.
+    uint8_t attempts = 0;
+    while (next < DEX_COUNT && attempts++ < 32 && sdReady) {
+      uint16_t dex = order[next++];
+      if (!daycareEligibleDex(dex)) continue;
+      if (!daycareMons[slot].load(dex, false)) continue;
+      if (daycareMons[slot].has(needed) && daycareMons[slot].acts[needed].frames > 1) {
+        daycareDex[slot] = dex;
+        break;
+      }
+      daycareMons[slot].unload();
+    }
+  }
+  daycareOrangeX = 99;
+  if (daycareMons[0].has(PMD_WALKR) && daycareMons[1].has(PMD_WALKL)) {
+    const PmdAct &blue = daycareMons[0].acts[PMD_WALKR];
+    const PmdAct &orange = daycareMons[1].acts[PMD_WALKL];
+    RpsBounds blueBounds = rpsVisibleBounds(blue.data, blue.w, blue.h, blue.frames);
+    RpsBounds orangeBounds = rpsVisibleBounds(orange.data, orange.w, orange.h, orange.frames);
+    if (blueBounds.valid && orangeBounds.valid)
+      daycareOrangeX = daycareFacingCenter(48, blue.w, blueBounds, orange.w, orangeBounds);
+  }
+  daycareAnimStart = millis();
+}
+
+void closeDaycare() {
+  daycareOpen = false;
+  for (uint8_t slot = 0; slot < 4; ++slot) {
+    daycareMons[slot].unload();
+    daycareDex[slot] = 0;
+  }
+  if (daycarePixels) { free(daycarePixels); daycarePixels = nullptr; }
+}
+
+void drawRestStandby() {
+  if (!sleepSceneTried) {
+    sleepScenePixels = loadDayScene("/sleep.rgb565", "SLPY");
+    sleepSceneTried = true;
+  }
+  if (sleepScenePixels) gfx->draw16bitRGBBitmap(0, 0, sleepScenePixels, 466, 466);
+  else gfx->fillScreen(0x8410); // SD unavailable: standby remains usable
+  uint32_t epoch = rtcEpoch();
+  char clock[8], date[12];
+  gfx->setTextColor(UI_WHITE);
+  if (restStandbyDateTime(epoch, clock, sizeof(clock), date, sizeof(date))) {
+    gfx->setTextSize(10);
+    gfx->setCursor(CX - (int)strlen(clock) * 30, 78);
+    gfx->print(clock);
+    gfx->setTextSize(3);
+    gfx->setCursor(CX - (int)strlen(date) * 9, 388);
+    gfx->print(date);
+  } else {
+    gfx->setTextSize(10);
+    gfx->setCursor(CX - 150, 78);
+    gfx->print("--:--"); // do not display a fabricated date if RTC is absent
+  }
+  // Red circle in the reference is centered over the sleeper's belly.
+  // Anchor the animated sprite there, not at the bottom of the screen.
+  if (pmd.has(PMD_SLEEP))
+    drawPmdActM(pmd, PMD_SLEEP, CX, 255, millis(), true, false, 3);
+  flushStampedFrame();
+}
+
+void drawDaycareOffer() {
+  navDirty = false;
+  gfx->fillScreen(UI_BG_DAY);
+  gfx->setTextColor(UI_INK);
+  gfx->setTextSize(3);
+  const char *title = T(S_DAYCARE);
+  gfx->setCursor(CX - (int)strlen(title) * 9, 58);
+  gfx->print(title);
+  gfx->setTextSize(3);
+  const StrId lines[] = {S_DAYCARE_OFFER_1, S_DAYCARE_OFFER_2,
+                         S_DAYCARE_OFFER_3, S_DAYCARE_OFFER_4};
+  for (uint8_t i = 0; i < 4; ++i) {
+    const char *line = T(lines[i]);
+    gfx->setCursor(CX - (int)strlen(line) * 9, 120 + i * 33);
+    gfx->print(line);
+  }
+  char balance[36];
+  snprintf(balance, sizeof(balance), T(S_DAYCARE_BALANCE), pet.coins);
+  gfx->setCursor(CX - (int)strlen(balance) * 9, 278);
+  gfx->print(balance);
+  uint32_t epoch = rtcEpoch();
+  const char *accept = pet.coins < DAYCARE_COST ? T(S_DAYCARE_NO_MONEY) :
+                       !daycareClosingEpoch(epoch) || pet.isEgg() ? T(S_DAYCARE_CLOSED) :
+                       T(S_DAYCARE_ACCEPT);
+  const char *labels[] = {T(S_PROFILE_BACK), accept};
+  gfx->setTextSize(2);
+  for (uint8_t i = 0; i < 2; ++i) {
+    int x = i ? DAYCARE_OFFER_ACCEPT_X : DAYCARE_OFFER_BACK_X;
+    gfx->fillRoundRect(x, DAYCARE_OFFER_BUTTON_Y, DAYCARE_OFFER_BUTTON_W,
+                       DAYCARE_OFFER_BUTTON_H, 12, UI_WHITE);
+    gfx->drawRoundRect(x, DAYCARE_OFFER_BUTTON_Y, DAYCARE_OFFER_BUTTON_W,
+                       DAYCARE_OFFER_BUTTON_H, 12, UI_INK);
+    gfx->setCursor(x + (DAYCARE_OFFER_BUTTON_W - (int)strlen(labels[i]) * 12) / 2,
+                   DAYCARE_OFFER_BUTTON_Y + 16);
+    gfx->print(labels[i]);
+  }
+  flushStampedFrame();
+}
+
 void drawDaycarePage() {
   navDirty = false;
-  if (!daycarePixels) daycarePixels = loadDayScene("/daycare.rgb565", "DCAY");
   if (daycarePixels) gfx->draw16bitRGBBitmap(0, 0, daycarePixels, 466, 466);
   else gfx->fillScreen(UI_BG_DAY); // missing SD file: Retrieve remains usable
+  // Blue faces orange: walk right/left in place (x never changes). Yellow
+  // loops Sleep as on the main screen; pink loops front-facing Idle.
+  const uint8_t actions[4] = { PMD_WALKR, PMD_WALKL, PMD_SLEEP, PMD_IDLE };
+  // Match the 2.25x map (previously 2.1x); keep the rightmost mon on screen.
+  const int16_t x[4] = { 48, daycareOrangeX, 408, 230 };
+  const int16_t ground[4] = { 285, 285, 223, 250 };
+  for (uint8_t slot = 0; slot < 4; ++slot)
+    if (daycareMons[slot].has(actions[slot]))
+      drawPmdActM(daycareMons[slot], actions[slot], x[slot], ground[slot],
+                  millis() - daycareAnimStart, true, false, 2);
+  // The current Pet walks up the bridge once, hops beside the door, then
+  // keeps walking toward the door in place. No save state is changed.
+  if (pmd.loaded && !pet.isEgg()) {
+    const uint32_t hopMs = pmd.has(PMD_HOP) ?
+        min((uint32_t)1000, pmdActTotalMs(pmd.acts[PMD_HOP])) : 0;
+    DaycareVisitPose pose = daycareVisitPose(millis(), daycareAnimStart, hopMs);
+    uint8_t act = pose.phase == DAYCARE_HOP ? PMD_HOP : PMD_WALK_BACK;
+    if (!pmd.has(act)) act = pose.phase == DAYCARE_APPROACH ? PMD_WALKR : PMD_IDLE;
+    if (pmd.has(act))
+      drawPmdActM(pmd, act, pose.x, pose.groundY,
+                  pose.phase == DAYCARE_HOP ? pose.phaseMs : millis() - daycareAnimStart,
+                  pose.phase != DAYCARE_HOP, false, 2);
+  }
   gfx->setTextColor(UI_WHITE);
   gfx->setTextSize(3);
   const char *title = T(S_DAYCARE);
@@ -2093,6 +2306,7 @@ void render() {
   }
   if (gatherJourneyOpen) { drawGatherJourney(); return; }
   if (gatherRewardsOpen) { drawGatherRewards(); return; }
+  if (daycareOfferOpen) { drawDaycareOffer(); return; }
   if (daycareOpen) { drawDaycarePage(); return; }
   if (inventoryOpen) { drawInventoryPage(); return; }
   if (shopOpen) { drawShopPage(); return; }
@@ -2100,6 +2314,10 @@ void render() {
   if (navOpen) { drawNavPage(); return; }
   if (gameMenuOpen) {
     drawGameMenu();
+    return;
+  }
+  if (pet.sleeping && !pet.isEgg() && !pet.ceremony) {
+    drawRestStandby();
     return;
   }
   int h = sceneHour();
@@ -3917,7 +4135,7 @@ void scheduleNextWild(uint32_t now) {
 
 bool mainScreenReadyForWild() {
   if (screenOff || pet.awaitingStarter() || pet.isEgg() || pet.sleeping || pet.ceremony) return false;
-  if (battleOpen || gameOpen || gameMenuOpen || navOpen || shopOpen || gatherOpen || gatherJourneyOpen || gatherRewardsOpen || daycareOpen || profileOpen || sackOpen || cardOpen || galleryOpen || kbOpen || clockOpen || helpOpen) return false;
+  if (battleOpen || gameOpen || gameMenuOpen || navOpen || shopOpen || gatherOpen || gatherJourneyOpen || gatherRewardsOpen || daycareOpen || daycareOfferOpen || profileOpen || sackOpen || cardOpen || galleryOpen || kbOpen || clockOpen || helpOpen) return false;
   if (feedMenuUntil || confirmUntil || choiceKind || bathUntil || petEventUntil) return false;
   if (pet.evolving() || pet.wantEvolveButton() || pet.canRunawayNow() || pet.wantFarewellButton()) return false;
   return true;
@@ -3957,7 +4175,7 @@ void scheduleNextPetEvent(uint32_t now) {
 
 bool mainScreenReadyForPetEvent() {
   if (screenOff || pet.awaitingStarter() || pet.isEgg() || pet.sleeping || pet.ceremony) return false;
-  if (battleOpen || gameOpen || gameMenuOpen || navOpen || shopOpen || gatherOpen || gatherJourneyOpen || gatherRewardsOpen || daycareOpen || profileOpen || sackOpen || cardOpen || galleryOpen || kbOpen || clockOpen || helpOpen) return false;
+  if (battleOpen || gameOpen || gameMenuOpen || navOpen || shopOpen || gatherOpen || gatherJourneyOpen || gatherRewardsOpen || daycareOpen || daycareOfferOpen || profileOpen || sackOpen || cardOpen || galleryOpen || kbOpen || clockOpen || helpOpen) return false;
   if (feedMenuUntil || confirmUntil || choiceKind || bathUntil || wildPromptUntil) return false;
   if (pet.evolving() || pet.wantEvolveButton() || pet.canRunawayNow() || pet.wantFarewellButton()) return false;
   return true;
@@ -4007,7 +4225,7 @@ void acceptPetEvent() {
 
 bool mainScreenReadyForShake() {
   if (screenOff || pet.awaitingStarter() || pet.isEgg() || pet.sleeping || pet.ceremony) return false;
-  if (battleOpen || gameOpen || gameMenuOpen || navOpen || shopOpen || gatherOpen || gatherJourneyOpen || gatherRewardsOpen || daycareOpen || profileOpen || sackOpen || galleryOpen || kbOpen || clockOpen || helpOpen) return false;
+  if (battleOpen || gameOpen || gameMenuOpen || navOpen || shopOpen || gatherOpen || gatherJourneyOpen || gatherRewardsOpen || daycareOpen || daycareOfferOpen || profileOpen || sackOpen || galleryOpen || kbOpen || clockOpen || helpOpen) return false;
   if (feedMenuUntil || confirmUntil || choiceKind || bathUntil) return false;
   if (pet.evolving()) return false;
   return true;
@@ -4019,7 +4237,7 @@ void maybeOfferMorning(uint32_t now) {
     return;
   }
   if (screenOff || pet.awaitingStarter() || pet.ceremony) return;
-  if (battleOpen || gameOpen || gameMenuOpen || navOpen || shopOpen || gatherOpen || gatherJourneyOpen || gatherRewardsOpen || daycareOpen || profileOpen || sackOpen || cardOpen || galleryOpen || kbOpen || clockOpen || helpOpen) return;
+  if (battleOpen || gameOpen || gameMenuOpen || navOpen || shopOpen || gatherOpen || gatherJourneyOpen || gatherRewardsOpen || daycareOpen || daycareOfferOpen || profileOpen || sackOpen || cardOpen || galleryOpen || kbOpen || clockOpen || helpOpen) return;
   if (feedMenuUntil || confirmUntil || choiceKind || bathUntil || wildPromptUntil || petEventUntil) return;
   if (currentDayPhase() != 0) return;
   if (!pet.takeMorningGreeting()) return;

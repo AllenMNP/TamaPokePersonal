@@ -2,6 +2,7 @@
 #include "dex.h"
 #include "audio.h"
 #include "dayphase.h"
+#include "daycare_policy.h"
 
 namespace {
 constexpr uint32_t BACKUP_MAGIC = 0x314B4254UL; // TBK1
@@ -68,6 +69,7 @@ void Pet::begin() {
     coins = 0;
     memset(ingredientCounts, 0, sizeof(ingredientCounts));
   }
+  daycareEndEpoch = prefs.getUInt("dcend", 0);
   bool hadSave = prefs.getBool("init", false);
   saveLoadedFromNvs = hadSave;
   saveCreatedThisBoot = !hadSave;
@@ -82,6 +84,8 @@ void Pet::begin() {
 }
 
 void Pet::newEgg() {
+  daycareEndEpoch = 0;
+  prefs.putUInt("dcend", 0);
   // The wallet belongs to the current pet; keep the trainer's ingredients.
   coins = 0;
   ShopData shop = {coins, {}};
@@ -162,12 +166,16 @@ void Pet::syncClock(uint32_t nowEpoch) {
   }
   if (mins > 14UL * 24 * 60) mins = 14UL * 24 * 60;  // tope: 2 semanas
 
+  uint32_t unprotectedMinutes = 0;
   for (uint32_t i = 0; i < mins; i++) {
     ageMinutes++;
     if (isEgg()) {
       if (ageMinutes >= 3) hatch();  // eclosiona en tu ausencia
       continue;
     }
+    uint32_t minuteEpoch = seen + (i + 1UL) * 60UL;
+    if (daycareProtected(minuteEpoch, daycareEndEpoch)) continue;
+    unprotectedMinutes++;
     if (sleeping) {  // descanso: baja lento y con suelo, igual que en vivo
       energy = clamp100(energy + 6);
       if (ageMinutes % 12 == 0) {
@@ -177,7 +185,6 @@ void Pet::syncClock(uint32_t nowEpoch) {
       if (ageMinutes % 24 == 0) hygiene = dropTo(hygiene, 1, 45);
       continue;
     }
-    uint32_t minuteEpoch = seen + (i + 1UL) * 60UL;
     NeedsHours hours = needsHours(level());
     uint16_t hungerMinutes = (uint16_t)hours.food * 60 *
                              (nightFoodDrop(minuteEpoch) == 1 ? 2 : 1);
@@ -188,7 +195,7 @@ void Pet::syncClock(uint32_t nowEpoch) {
   }
   if (!isEgg()) {
     if (!sleeping) {  // durmiendo no ensucia
-      uint8_t p = poops + mins / 240;
+      uint8_t p = poops + unprotectedMinutes / 240;
       poops = p > 3 ? 3 : p;
     }
     // la evolucion NO se aplica offline: queda lista y la dispara el usuario
@@ -217,6 +224,10 @@ bool Pet::update(uint32_t nowMs) {
 void Pet::tick() {
   if (ceremony != CER_NONE) return;  // el tiempo se detiene en la despedida
   ageMinutes++;
+  if (inDaycare(lastSeenEpoch)) {
+    if (++ticksSinceSave >= 5) pendingSave = true;
+    return; // age continues; all four needs, neglect and sleep changes pause
+  }
 
   if (isEgg()) {
     if (ageMinutes >= 3) hatch();  // si no lo tocas, eclosiona solo a los 3 min
@@ -345,6 +356,10 @@ bool Pet::importBackup(const uint8_t *data, size_t length) {
   if (b.magic!=BACKUP_MAGIC || b.version!=BACKUP_VERSION || b.length!=sizeof(b) || sum!=backupChecksum(reinterpret_cast<const uint8_t*>(&b),sizeof(b)) || b.speciesId < -1 || b.speciesId > DEX_COUNT || b.eggTarget < 1 || b.eggTarget > DEX_COUNT || (b.expeditionRewardItem != EXP_ITEM_NONE && b.expeditionRewardItem >= EXP_ITEM_COUNT) || (b.expeditionSite != EXP_SITE_NONE && b.expeditionSite >= EXPEDITION_SITE_COUNT)) return false;
   expeditionMinutes=b.expeditionMinutes; expeditionSteps=b.expeditionSteps; expeditionBonusItem=b.expeditionBonusItem;
   prefs.putBool("init", true);
+  // A restored backup has no Daycare reservation; do not carry an unrelated
+  // NVS-only deadline across a restore of a different pet.
+  daycareEndEpoch = 0;
+  prefs.putUInt("dcend", 0);
   fullness=b.fullness;joy=b.joy;energy=b.energy;hygiene=b.hygiene;poops=b.poops;weight=b.weight;geneAtk=b.geneAtk;geneDef=b.geneDef;geneSpe=b.geneSpe;trAtk=b.trAtk;trDef=b.trDef;trSpe=b.trSpe;berryKnown=b.berryKnown;shiny=b.shiny;eggShiny=b.eggShiny;starterPick=b.starterPick;eggTaps=b.eggTaps;careMistakes=b.careMistakes;lastEnd=b.lastEnd;bond=b.bond;collectionFrame=b.collectionFrame;dailyGoalDone=b.dailyGoalDone;expeditionRewardItem=b.expeditionRewardItem;expeditionSite=b.expeditionSite;hoennSealMask=b.hoennSealMask & 7;stepDailyRewardMask=b.stepDailyRewardMask;stepMilestoneMask=b.stepMilestoneMask;pendingStepRewardMask=b.pendingStepRewardMask;shakeCountToday=b.shakeCountToday;walkJoyToday=b.walkJoyToday;walkJoyHour=b.walkJoyHour;walkBondToday=b.walkBondToday;evoDeclinedLv=b.evoDeclinedLv;
   speciesId=b.speciesId;eggTarget=b.eggTarget;ageMinutes=b.ageMinutes;lastSeenEpoch=b.lastSeenEpoch;lastCareDay=b.lastCareDay;lastPetInteractMinute=b.lastPetInteractMinute;dailyGoalDay=b.dailyGoalDay;expeditionEndEpoch=b.expeditionEndEpoch;stepDay=b.stepDay;stepsToday=b.stepsToday;stepsTotal=b.stepsTotal;lastMorningDay=b.lastMorningDay;shakeDay=b.shakeDay;walkDay=b.walkDay;walkHour=b.walkHour;evoDeclinedAge=b.evoDeclinedAge;streak=b.streak;bestStreak=b.bestStreak;medals=b.medals;totalMedals=b.totalMedals;lastMilestone=b.lastMilestone;gameHi=b.gameHi;strHi=b.strHi;catchHi=b.catchHi;memoHi=b.memoHi;cleanHi=b.cleanHi;typeHi=b.typeHi;battleWins=b.battleWins;battleLosses=b.battleLosses;battleStreak=b.battleStreak;bestBattleStreak=b.bestBattleStreak;dexRewardMask=b.dexRewardMask;
   memcpy(berryCounts, b.berryCounts, sizeof(berryCounts));
@@ -1650,6 +1665,42 @@ void Pet::addGatherBerries(const uint8_t *berryIds, uint8_t count) {
   // One NVS write per journey, before showing results so power-off cannot
   // lose rewards; no unrelated save keys are modified.
   if (changed) prefs.putBytes("berries", berryCounts, sizeof(berryCounts));
+}
+
+bool Pet::inDaycare(uint32_t nowEpoch) const {
+  return daycareProtected(nowEpoch, daycareEndEpoch);
+}
+
+bool Pet::startDaycare(uint32_t nowEpoch) {
+  uint32_t end = daycareClosingEpoch(nowEpoch);
+  if (!end || isEgg() || ceremony != CER_NONE || inDaycare(nowEpoch) || coins < DAYCARE_COST)
+    return false;
+  // Keep the existing wallet blob shape and backup format unchanged. Commit
+  // the deadline first; on failed payment, roll it back. An interrupted write
+  // can never charge coins without an active stay.
+  prefs.putUInt("dcend", end);
+  if (prefs.getUInt("dcend", 0) != end) return false;
+  ShopData shop = {static_cast<uint16_t>(coins - DAYCARE_COST), {}};
+  memcpy(shop.counts, ingredientCounts, sizeof(ingredientCounts));
+  if (prefs.putBytes("shopdata", &shop, sizeof(shop)) != sizeof(shop)) {
+    prefs.putUInt("dcend", 0);
+    return false;
+  }
+  coins = shop.coins;
+  daycareEndEpoch = end;
+  lastSeenEpoch = nowEpoch;
+  save();
+  return true;
+}
+
+void Pet::retrieveDaycare(uint32_t nowEpoch) {
+  if (!daycareEndEpoch) return;
+  // Persist the clock reference BEFORE ending protection. A power cut after
+  // clearing dcend must not replay the paid stay as unprotected offline time.
+  if (nowEpoch) lastSeenEpoch = nowEpoch;
+  save();
+  prefs.putUInt("dcend", 0);
+  daycareEndEpoch = 0;
 }
 
 bool Pet::buyIngredient(uint8_t id, uint16_t quantity) {

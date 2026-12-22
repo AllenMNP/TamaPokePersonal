@@ -6,8 +6,9 @@ BATTLE_TEST_OBJS = build/battle_tests.o build/battle.o
 
 .PHONY: test web-test clean
 
-test: build/pet_tests build/battle_tests build/guess_tests build/rps_tests build/rps_sprite_tests build/recall_tests build/gather_tests build/inventory_list_tests web-test
+test: build/pet_tests build/battle_tests build/guess_tests build/rps_tests build/rps_sprite_tests build/recall_tests build/gather_tests build/inventory_list_tests build/daycare_visit_tests build/daycare_spacing_tests build/rest_standby_tests web-test
 	python3 pmd_walk_tests.py
+	python3 daycare_sprite_tests.py
 	./build/pet_tests
 	./build/battle_tests
 	./build/guess_tests
@@ -16,6 +17,9 @@ test: build/pet_tests build/battle_tests build/guess_tests build/rps_tests build
 	./build/recall_tests
 	./build/gather_tests
 	./build/inventory_list_tests
+	./build/daycare_visit_tests
+	./build/daycare_spacing_tests
+	./build/rest_standby_tests
 
 web-test:
 	node web_serial_tests.mjs
@@ -67,6 +71,15 @@ build/gather_tests: gather_tests.cpp ../gather_flow.h ../berry_catalog.h | build
 
 build/inventory_list_tests: inventory_list_tests.cpp ../inventory_list.h ../berry_catalog.h | build
 	$(CXX) $(CXXFLAGS) inventory_list_tests.cpp -o $@
+
+build/daycare_visit_tests: daycare_visit_tests.cpp ../daycare_visit.h ../daycare_selection.h ../dex.h | build
+	$(CXX) $(CXXFLAGS) daycare_visit_tests.cpp -o $@
+
+build/daycare_spacing_tests: daycare_spacing_tests.cpp ../daycare_spacing.h ../rps_sprite.h | build
+	$(CXX) $(CXXFLAGS) daycare_spacing_tests.cpp -o $@
+
+build/rest_standby_tests: rest_standby_tests.cpp ../rest_standby.h | build
+	$(CXX) $(CXXFLAGS) rest_standby_tests.cpp -o $@
 
 clean:
 	rm -rf build

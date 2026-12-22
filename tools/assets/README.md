@@ -35,6 +35,21 @@ regenerate `tools/sdcard/daycare.rgb565`, then send only that scene with
 `python3 tools/send_scenes.py --port /dev/cu.usbmodem2101 --scene daycare`.
 The default `send_scenes.py` transfer includes Daycare alongside the six
 landscapes; Guess remains opt-in. Flash firmware with Daycare support separately.
+Daycare picks four distinct non-legendary normal Pokémon from #1–386 each visit:
+two loop side-facing Walk in place, one loops Sleep and one loops front-facing
+Idle. The player's Pet approaches over six seconds before walking in place.
+Those actions are already in the standard TPK2 sprite files; no additional
+sprite transfer is needed.
+
+## Rest standby background
+
+`tools/assets/sleep.jpg` is the supplied square art. Regenerate the 466x466
+`tools/sdcard/sleep.rgb565` with
+`uv run --no-project --with pillow python tools/make_sleep_scene.py`, then send it
+with `python3 tools/send_scenes.py --port /dev/cu.usbmodem2101 --scene sleep`.
+The default scenes transfer includes Sleep alongside Daycare and the six
+landscapes. The partner's animated Sleep sprite is drawn over the sleeper's
+belly; the reference screenshot is only a placement guide.
 
 ## Binary formats
 

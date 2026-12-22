@@ -70,6 +70,7 @@ static const char *const STRINGS[LANG_COUNT][STR_COUNT] = {
     "SHINY 1/%u", "CAPTURA +%u%%", "PASO %lu", "BONUS DE PASOS", "COSTA", "VOLCAN", "BOSQUE", "SELLOS %u/3", "PASOS %u/%u", "BONUS GANADO",
     "Vinculo 50+", "NIVEL", "EDAD", "VOLVER", "MENU", "TIENDA", "RECOGER", "MONEDAS", "BAYA ARANJA", "PRONTO", "COCINAR", "PRADERAS", "BAYA MELOC", "BAYA ZREZA", "PLAYA", "CANON", "CIUDAD", "LAGO", "NIEVE", "MONTANA", "RECOGIENDO...",  "RECOGIDO",
     "GUARDERIA", "RECOGER",
+    "Deja tu Pokemon", "en la guarderia", "hasta las 8 PM", "por $10.", "Monedas: $%u", "ACEPTAR", "SIN $", "CERRADO",
   },
   // ---------------- EN ----------------
   {
@@ -133,6 +134,7 @@ static const char *const STRINGS[LANG_COUNT][STR_COUNT] = {
     "SHINY 1/%u", "CATCH +%u%%", "STEP %lu", "TRAIL REWARD", "COAST", "VOLCANO", "FOREST", "SEALS %u/3", "STEPS %u/%u", "WALK BONUS EARNED",
     "Need bond 50+", "LEVEL", "AGE", "BACK", "MENU", "SHOP", "GATHER", "COINS", "ORAN BERRY", "COMING SOON", "COOK", "GRASSLANDS", "PECHA BERRY", "CHERI BERRY", "BEACH", "CANYON", "CITY", "LAKE", "SNOW", "MOUNTAIN", "GATHERING...",  "GATHERED",
     "DAYCARE", "RETRIEVE",
+    "Drop off Pokemon", "at the Daycare", "until 8:00 PM", "for $10.", "Balance: $%u", "ACCEPT", "NOT ENOUGH $", "CLOSED",
   },
   // ---------------- FR ----------------
   {
@@ -196,6 +198,7 @@ static const char *const STRINGS[LANG_COUNT][STR_COUNT] = {
     "SHINY 1/%u", "CAPTURE +%u%%", "PAS %lu", "BONUS DE PAS", "COTE", "VOLCAN", "FORET", "SCEAUX %u/3", "PAS %u/%u", "BONUS DE MARCHE",
     "Lien 50 requis", "NIVEAU", "AGE", "RETOUR", "MENU", "BOUTIQUE", "RECOLTE", "PIECES", "BAIE ORAN", "BIENTOT", "CUISINER", "PRAIRIES", "BAIE PECHA", "BAIE CERIZ", "PLAGE", "CANYON", "VILLE", "LAC", "NEIGE", "MONTAGNE", "RECOLTE...",  "RECOLTE",
     "GARDERIE", "RECUPERER",
+    "Deposez Pokemon", "a la garderie", "jusqu'a 20 h", "pour $10.", "Solde: $%u", "ACCEPTER", "PAS ASSEZ $", "FERME",
   },
   // ---------------- DE ----------------
   {
@@ -259,6 +262,7 @@ static const char *const STRINGS[LANG_COUNT][STR_COUNT] = {
     "SHINY 1/%u", "FANG +%u%%", "SCHRITT %lu", "SCHRITT-BONUS", "KUESTE", "VULKAN", "WALD", "SIEGEL %u/3", "SCHRITTE %u/%u", "GEHBONUS VERDIENT",
     "Bindung 50 noetig", "LEVEL", "ALTER", "ZURUECK", "MENUE", "LADEN", "SAMMELN", "MUENZEN", "ORANBEERE", "BALD", "KOCHEN", "GRASLAND", "PIRSIFBEERE", "JONAGOBEERE", "STRAND", "CANYON", "STADT", "SEE", "SCHNEE", "BERG", "SAMMLE...",  "GESAMMELT",
     "TAGESPFLEGE", "ABHOLEN",
+    "Pokemon abgeben", "in Tagespflege", "bis 20 Uhr", "fuer $10.", "Guthaben: $%u", "ANNEHMEN", "ZU WENIG $", "ZU",
   },
   // ---------------- IT ----------------
   {
@@ -322,6 +326,7 @@ static const char *const STRINGS[LANG_COUNT][STR_COUNT] = {
     "SHINY 1/%u", "PRESA +%u%%", "PASSO %lu", "BONUS PASSI", "COSTA", "VULCANO", "BOSCO", "SIGILLI %u/3", "PASSI %u/%u", "BONUS OTTENUTO",
     "Legame 50+", "LIVELLO", "ETA", "INDIETRO", "MENU", "NEGOZIO", "RACCOGLI", "MONETE", "BACCARAN", "PRESTO", "CUCINARE", "PRATERIE", "BACCAPESCA", "BACCALIEGIA", "SPIAGGIA", "CANYON", "CITTA", "LAGO", "NEVE", "MONTAGNA", "RACCOLTA...",  "RACCOLTO",
     "ASILO", "RITIRA",
+    "Lascia Pokemon", "all'asilo", "fino alle 20", "per $10.", "Saldo: $%u", "ACCETTA", "SOLDI INSUF.", "CHIUSO",
   },
   // ---------------- PT ----------------
   {
@@ -385,6 +390,7 @@ static const char *const STRINGS[LANG_COUNT][STR_COUNT] = {
     "SHINY 1/%u", "CAPTURA +%u%%", "PASSO %lu", "BONUS PASSOS", "COSTA", "VULCAO", "FLORESTA", "SELOS %u/3", "PASSOS %u/%u", "BONUS GANHO",
     "Laco 50+", "NIVEL", "IDADE", "VOLTAR", "MENU", "LOJA", "COLETAR", "MOEDAS", "BAGA ORAN", "EM BREVE", "COZINHAR", "PRADARIAS", "BAGA PESCO", "BAGA CEREJA", "PRAIA", "CANION", "CIDADE", "LAGO", "NEVE", "MONTANHA", "COLETANDO...",  "COLETADO",
     "CRECHE", "RETIRAR",
+    "Deixe Pokemon", "na creche", "ate as 20 h", "por $10.", "Saldo: $%u", "ACEITAR", "SEM $", "FECHADO",
   }
 };
 

@@ -6,6 +6,7 @@ From the repository root, with pyserial installed:
   python3 tools/send_scenes.py --port /dev/cu.usbmodem2101 --scene beach
   python3 tools/send_scenes.py --port /dev/cu.usbmodem2101 --scene guess
   python3 tools/send_scenes.py --port /dev/cu.usbmodem2101 --scene daycare
+  python3 tools/send_scenes.py --port /dev/cu.usbmodem2101 --scene sleep
 
 Requires firmware with the PUT protocol and a mounted microSD card. Restart
 once the transfer completes: the firmware caches the active background in PSRAM.
@@ -23,6 +24,7 @@ SCENES = {
 }
 GUESS_MAGIC = b"GDAY"
 DAYCARE_MAGIC = b"DCAY"
+SLEEP_MAGIC = b"SLPY"
 WIDTH = HEIGHT = 466
 SIZE = 8 + WIDTH * HEIGHT * 2
 SDCARD = Path(__file__).resolve().parent / "sdcard"
@@ -30,16 +32,19 @@ SDCARD = Path(__file__).resolve().parent / "sdcard"
 
 def files_to_send(scene=None):
     """Validate everything before opening the port; never send a partial set."""
-    selected = [scene] if scene else [*SCENES, "daycare"]
+    selected = [scene] if scene else [*SCENES, "daycare", "sleep"]
     files = []
     for biome in selected:
         path = SDCARD / ("guess-background.rgb565" if biome == "guess" else
-                         "daycare.rgb565" if biome == "daycare" else f"{biome}-day.rgb565")
+                         "daycare.rgb565" if biome == "daycare" else
+                         "sleep.rgb565" if biome == "sleep" else f"{biome}-day.rgb565")
         if not path.is_file() or path.stat().st_size != SIZE:
             raise ValueError(f"Missing or wrong-size scene: {path} (expected {SIZE} bytes)")
         with path.open("rb") as f:
             header = f.read(8)
-        magic = GUESS_MAGIC if biome == "guess" else DAYCARE_MAGIC if biome == "daycare" else SCENES[biome]
+        magic = (GUESS_MAGIC if biome == "guess" else
+                 DAYCARE_MAGIC if biome == "daycare" else
+                 SLEEP_MAGIC if biome == "sleep" else SCENES[biome])
         if header != magic + WIDTH.to_bytes(2, "little") + HEIGHT.to_bytes(2, "little"):
             raise ValueError(f"Invalid scene header: {path}")
         files.append(path)
@@ -75,7 +80,7 @@ def send_file(port, path):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", help="USB serial port (for example /dev/cu.usbmodem2101)")
-    parser.add_argument("--scene", choices=(*SCENES, "guess", "daycare"), help="transfer one scene instead of all six landscapes and Daycare")
+    parser.add_argument("--scene", choices=(*SCENES, "guess", "daycare", "sleep"), help="transfer one scene instead of all six landscapes, Daycare and Sleep")
     args = parser.parse_args(argv)
     files = files_to_send(args.scene)
     ports = glob.glob("/dev/cu.usbmodem*")

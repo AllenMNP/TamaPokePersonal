@@ -7,6 +7,7 @@
 #include "species_chirp.h"
 #include "time_utils.h"
 #include "dayphase.h"
+#include "daycare_policy.h"
 #include "thumb_format.h"
 #include "gather_flow.h"
 
@@ -1359,6 +1360,67 @@ static void testExpeditionWalkingBonus() {
   EXPECT_EQ(blocked.claimExpedition(1900),EXP_ITEM_NONE);
 }
 
+static void testDaycarePaymentAndCare() {
+  const uint32_t atSeven = 19UL * 3600UL;
+  const uint32_t atEight = 20UL * 3600UL;
+  EXPECT_EQ(daycareClosingEpoch(atSeven), atEight);
+  EXPECT_EQ(daycareClosingEpoch(atEight), 0UL);
+  EXPECT_EQ(daycareClosingEpoch(0), 0UL);
+  Pet pet;
+  pet.begin();
+  pet.chooseStarter(258);
+  pet.eggTap(); pet.eggTap(); pet.eggTap();
+  pet.fullness = 80; pet.energy = 80; pet.joy = 80; pet.hygiene = 80;
+  pet.coins = 9;
+  EXPECT_TRUE(!pet.startDaycare(atSeven));
+  EXPECT_EQ(pet.coins, 9);
+  pet.coins = 12;
+  EXPECT_TRUE(!pet.startDaycare(atEight));
+  EXPECT_TRUE(pet.startDaycare(atSeven));
+  EXPECT_EQ(pet.coins, 2);
+  EXPECT_EQ(pet.daycareEndEpoch, atEight);
+  EXPECT_TRUE(!pet.startDaycare(atSeven + 60)); // cannot pay twice
+  EXPECT_EQ(pet.coins, 2);
+  // An entire live hour before closing leaves all four needs untouched.
+  for (uint32_t minute = 1; minute < 30; ++minute) {
+    pet.lastSeenEpoch = atSeven + minute * 60;
+    pet.update(minute * PET_TICK_MS);
+  }
+  EXPECT_EQ(pet.fullness, 80); EXPECT_EQ(pet.energy, 80);
+  EXPECT_EQ(pet.joy, 80); EXPECT_EQ(pet.hygiene, 80);
+  // Simulate a reboot halfway through the booking; NVS keys survive begin().
+  pet.begin();
+  EXPECT_EQ(pet.coins, 2);
+  EXPECT_EQ(pet.daycareEndEpoch, atEight);
+  pet.syncClock(atSeven + 30 * 60);
+  EXPECT_TRUE(pet.inDaycare(atSeven + 30 * 60));
+  EXPECT_EQ(pet.fullness, 80); EXPECT_EQ(pet.hygiene, 80);
+  pet.retrieveDaycare(atSeven + 30 * 60);
+  EXPECT_TRUE(!pet.inDaycare(atSeven + 30 * 60));
+  EXPECT_EQ(pet.coins, 2); // retrieval does not refund or re-charge
+  for (uint32_t minute = 31; minute < 51; ++minute) {
+    pet.lastSeenEpoch = atSeven + minute * 60;
+    pet.update((minute - 30) * PET_TICK_MS);
+  }
+  EXPECT_TRUE(pet.fullness < 80 || pet.energy < 80 || pet.hygiene < 80 || pet.joy < 80);
+
+  Pet overnight;
+  overnight.begin();
+  overnight.chooseStarter(258);
+  overnight.eggTap(); overnight.eggTap(); overnight.eggTap();
+  overnight.fullness = 80; overnight.energy = 80;
+  overnight.joy = 80; overnight.hygiene = 80;
+  overnight.coins = 10;
+  overnight.setClock(atSeven);
+  EXPECT_TRUE(overnight.startDaycare(atSeven));
+  overnight.begin();
+  overnight.syncClock(atEight + 30 * 60);
+  EXPECT_TRUE(!overnight.inDaycare(atEight + 30 * 60));
+  EXPECT_EQ(overnight.coins, 0);
+  EXPECT_TRUE(overnight.fullness < 80 || overnight.energy < 80 ||
+              overnight.joy < 80 || overnight.hygiene < 80);
+}
+
 static void testShopPurchaseAndBackup() {
   Pet pet;
   EXPECT_EQ(pet.coins, 0);
@@ -1434,6 +1496,7 @@ static void testGatherBerryCountsAndLegacyRestore() {
 }
 
 int main() {
+  testDaycarePaymentAndCare();
   testShopPurchaseAndBackup();
   testGatherBerryCountsAndLegacyRestore();
   testExpeditionWalkingBonus();

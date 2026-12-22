@@ -12,14 +12,21 @@ MAGIC = b"DCAY"
 image = Image.open(SOURCE).convert("RGBA")
 if image.size != (235, 176):
     raise ValueError(f"Unexpected Daycare source size: {image.size}")
-# Zoom about 5% from the previous 2x scale. Use ONE factor for both axes,
-# cropping the outer edges instead of stretching the pixel art. Move the
-# bridge at x=229 after shifting the scene 4 pixels right from x=225.
-scale = 2.1
+# Zoom another ~7% from 2.1x to 2.25x. Use ONE factor for both axes;
+# crop the edges instead of stretching the pixel art. Keep the bridge at x=229.
+scale = 2.25
+# Repeat the last full 16px wooden plank, at its original width and position.
+# Extend past the screen bottom so the Retrieve overlay covers the bridge,
+# without altering any of the existing map artwork or its aspect ratio.
+bridge_plank = image.crop((96, 160, 144, 176))
+extended = Image.new("RGBA", (235, 224))
+extended.paste(image, (0, 0))
+for y in range(176, extended.height, bridge_plank.height):
+    extended.paste(bridge_plank, (96, y))
 bridge_x = 119.5  # center of the steps in the original artwork
 bridge_screen_x = 229
 scene_top = 25
-zoomed = image.transform(
+zoomed = extended.transform(
     (SIZE, SIZE), Image.Transform.AFFINE,
     (1 / scale, 0, bridge_x - bridge_screen_x / scale,
      0, 1 / scale, -scene_top / scale),

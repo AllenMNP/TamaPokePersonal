@@ -166,6 +166,10 @@ public:
   uint16_t berryCounts[BERRY_COUNT] = {};
   uint16_t ingredientCounts[INGREDIENT_COUNT] = {};
   uint16_t coins = 0;
+  uint32_t daycareEndEpoch = 0; // persisted separately from existing saves
+  bool startDaycare(uint32_t nowEpoch);
+  void retrieveDaycare(uint32_t nowEpoch);
+  bool inDaycare(uint32_t nowEpoch) const;
   void addGatherBerries(const uint8_t *berryIds, uint8_t count);
   bool buyIngredient(uint8_t id, uint16_t quantity);
 #ifdef TAMAPOKE_LOCAL_TEST
