@@ -24,6 +24,7 @@
 #include "island_icons.h"
 #include "gather_flow.h"
 #include "berry_catalog.h"
+#include "berry_flavors.h"
 #include "ingredient_catalog.h"
 #include "inventory_list.h"
 #include "pokeball_icon.h"
@@ -39,6 +40,7 @@
 #include "daycare_spacing.h"
 #include "daycare_policy.h"
 #include "rest_standby.h"
+#include "condition_chart.h"
 #include "guess_game.h"
 #include "rps_game.h"
 #include "rps_sprite.h"
@@ -116,7 +118,7 @@ uint8_t galleryRegion = 0;  // 0 all, 1 Kanto, 2 Johto, 3 Hoenn
 bool screenOff = false;       // pulsacion corta del boton PWR
 bool cardOpen = false;        // ficha del bicho (deslizar vertical)
 bool profileOpen = false;     // dedicated pages from right-side left swipe
-uint8_t profilePage = 0;      // 0 profile, 1 medals, 2 battle/stats
+uint8_t profilePage = 0;      // 0 profile, 1 medals, 2 condition, 3 battle/stats
 #define VISIBLE_MEDALS 8        // the retired ninth achievement remains in old saves
 uint8_t medalScroll = 0;      // first medal visible: 0 or 4 (one page per swipe)
 bool bottomPanelVisible = false;  // hidden on boot; swipe up from bottom to reveal
@@ -157,6 +159,14 @@ bool gameOpen = false;
 bool gameMenuOpen = false;
 bool navOpen = false, shopOpen = false, gatherOpen = false, inventoryOpen = false, daycareOpen = false;
 bool daycareOfferOpen = false;
+bool berriesOpen = false;
+uint8_t berryFeedGains[5] = {};
+uint8_t berryFeedMaxedMask = 0;
+uint32_t berryFeedFeedbackUntil = 0;
+int8_t selectedFeedBerry = -1;
+uint16_t feedQuantity = 1;
+int16_t berriesScroll = 0, berriesDragScroll = 0;
+bool berriesDragged = false;
 uint16_t *sleepScenePixels = nullptr;
 bool sleepSceneTried = false;
 #define DAYCARE_OFFER_BUTTON_Y 335
@@ -297,6 +307,7 @@ void maybeOfferMorning(uint32_t now);
 uint32_t pmdActTotalMs(const PmdAct &a);
 void flushStampedFrame();
 void renderSwipeProfilePages();
+void renderConditionPage();
 void drawProfileBackButton();
 void drawNavPage();
 void drawDaycarePage();
@@ -311,6 +322,9 @@ void drawGatherPage();
 void drawGatherJourney();
 void drawGatherRewards();
 void drawInventoryPage();
+void drawBerriesPage();
+void drawFeedBerryModal();
+void drawBerryFeedFeedback();
 int inventoryMaxScroll();
 void loadInventoryBerryImages();
 void loadGatherBerries();
@@ -454,6 +468,7 @@ const char *screenName() {
   if (gatherRewardsOpen) return "gather-rewards";
   if (gatherOpen) return "gather";
   if (inventoryOpen) return "inventory";
+  if (berriesOpen) return "berries";
   if (daycareOpen) return "daycare";
   if (daycareOfferOpen) return "daycare-offer";
   if (shopOpen) return "shop";
@@ -473,7 +488,7 @@ bool staticScreenClean() {
   if (cardOpen) return !cardDirty;
   if (gameMenuOpen) return !gameMenuDirty;
   if (gatherJourneyOpen) return false;
-  if (navOpen || gatherOpen || gatherRewardsOpen || inventoryOpen) return !navDirty;
+  if (navOpen || gatherOpen || gatherRewardsOpen || inventoryOpen || berriesOpen) return !navDirty;
   if (daycareOfferOpen) return false; // balance and closing time can change
   if (shopOpen) return false;  // partner's idle sprite animates
   return false;
@@ -595,7 +610,7 @@ uint16_t renderIntervalMs() {
   if (daycareOpen) return powerSave ? 300 : 180;
   if (pet.sleeping && !pet.isEgg()) return powerSave ? 350 : 200;
   if (navOpen || daycareOfferOpen) return powerSave ? 120 : 60;
-  if (inventoryOpen) return powerSave ? 120 : 60;
+  if (inventoryOpen || berriesOpen) return powerSave ? 120 : 60;
   if (galleryOpen || cardOpen || kbOpen || clockOpen || helpOpen || gameMenuOpen || gatherOpen || gatherRewardsOpen) return powerSave ? 650 : 320;
   if (!powerSave) return 100;
   if (dimStage >= 2) return 650;
@@ -611,7 +626,7 @@ bool lightSleepAllowed(uint32_t now) {
   if (gameOpen || sackOpen || battleOpen || bathUntil) return false;
   if (pet.awaitingStarter() || feedMenuUntil || confirmUntil || choiceKind || wildPromptUntil || petEventUntil) return false;
   if (pet.evolving() || pet.ceremony || pet.eating() || pet.showHeart()) return false;
-  if (galleryOpen || cardOpen || profileOpen || kbOpen || clockOpen || helpOpen || gameMenuOpen || navOpen || shopOpen || gatherOpen || gatherJourneyOpen || gatherRewardsOpen || inventoryOpen || daycareOpen || daycareOfferOpen) return false;
+  if (galleryOpen || cardOpen || profileOpen || kbOpen || clockOpen || helpOpen || gameMenuOpen || navOpen || shopOpen || gatherOpen || gatherJourneyOpen || gatherRewardsOpen || inventoryOpen || berriesOpen || daycareOpen || daycareOfferOpen) return false;
   return true;
 }
 
@@ -1205,6 +1220,7 @@ void handleTouch() {
   if (pressed && !wasPressed) {  // empieza el gesto
     if (navOpen) { navDragScroll = navScroll; navDragged = false; }
     if (inventoryOpen) { inventoryDragScroll = inventoryScroll; inventoryDragged = false; }
+    if (berriesOpen) { berriesDragScroll = berriesScroll; berriesDragged = false; }
     tX0 = tXl = x;
     tY0 = tYl = y;
     tStart = millis();
@@ -1235,6 +1251,17 @@ void handleTouch() {
       int scroll = constrain((int)inventoryDragScroll + tY0 - tYl, 0, maxScroll);
       if (scroll != inventoryScroll) { inventoryScroll = scroll; navDirty = true; }
     }
+    if (berriesOpen && selectedFeedBerry < 0 && !swallowGesture &&
+        tY0 >= INVENTORY_TOP && tY0 < INVENTORY_BOTTOM &&
+        abs(tYl - tY0) > 10 && abs(tYl - tY0) > abs(tXl - tX0)) {
+      berriesDragged = true;
+      uint8_t ids[BERRY_COUNT];
+      int maxScroll = berryMaxScroll(ownedBerryIds(pet.berryCounts, ids),
+                                      INVENTORY_BOTTOM - INVENTORY_TOP,
+                                      INVENTORY_ROW_STEP, INVENTORY_TILE_H);
+      int scroll = constrain((int)berriesDragScroll + tY0 - tYl, 0, maxScroll);
+      if (scroll != berriesScroll) { berriesScroll = scroll; navDirty = true; }
+    }
     // pulsacion larga sin moverse sobre el bicho -> dialogo de soltar
     if (!holdFired && !swallowGesture && !galleryOpen && !cardOpen && !profileOpen && !kbOpen && !clockOpen && !helpOpen && millis() - tStart > 3000 &&
         abs(tXl - tX0) < 30 && abs(tYl - tY0) < 30 && inPetZone(tX0, tY0) &&
@@ -1260,7 +1287,19 @@ void handleTouch() {
       int scroll = constrain((int)inventoryDragScroll - dy, 0, maxScroll);
       if (scroll != inventoryScroll) { inventoryScroll = scroll; navDirty = true; }
     }
-    if (!holdFired && !swallowGesture && !(navOpen && navDragged) && !(inventoryOpen && inventoryDragged)) {
+    if (berriesOpen && selectedFeedBerry < 0 && !swallowGesture &&
+        tY0 >= INVENTORY_TOP && tY0 < INVENTORY_BOTTOM &&
+        abs(dy) > 10 && abs(dy) > abs(dx)) {
+      berriesDragged = true;
+      uint8_t ids[BERRY_COUNT];
+      int maxScroll = berryMaxScroll(ownedBerryIds(pet.berryCounts, ids),
+                                      INVENTORY_BOTTOM - INVENTORY_TOP,
+                                      INVENTORY_ROW_STEP, INVENTORY_TILE_H);
+      int scroll = constrain((int)berriesDragScroll - dy, 0, maxScroll);
+      if (scroll != berriesScroll) { berriesScroll = scroll; navDirty = true; }
+    }
+    if (!holdFired && !swallowGesture && !(navOpen && navDragged) &&
+        !(inventoryOpen && inventoryDragged) && !(berriesOpen && berriesDragged)) {
       if (abs(dx) > 80 && abs(dy) < 70 && dt < 1200) onSwipe(dx > 0 ? 1 : -1, tX0, tXl);
       else if (abs(dy) > 80 && abs(dx) < 70 && dt < 800) onSwipeV(dy > 0 ? 1 : -1, tY0);
       else if (dt < 1500 && abs(dx) < 40 && abs(dy) < 40) onTap(tX0, tY0);
@@ -1308,7 +1347,7 @@ void onSwipeV(int dir, int16_t startY) {
   if (pet.awaitingStarter()) return;  // bloqueado durante la eleccion de inicial
   if (wildPromptUntil && deadlineActive(millis(), wildPromptUntil)) return;
   if (wildPromptUntil) wildPromptUntil = 0;
-  if (gameMenuOpen || navOpen || shopOpen || gatherOpen || gatherJourneyOpen || gatherRewardsOpen || inventoryOpen || daycareOpen || daycareOfferOpen) return;
+  if (gameMenuOpen || navOpen || shopOpen || gatherOpen || gatherJourneyOpen || gatherRewardsOpen || inventoryOpen || berriesOpen || daycareOpen || daycareOfferOpen) return;
   if (gameOpen || galleryOpen || kbOpen || sackOpen || battleOpen || pet.ceremony) return;
   if (clockOpen) { clockOpen = false; markUiDirty(); lockTouchBrief(); sfxPlay(SFX_TAP); return; }
   if (cardOpen) {
@@ -1366,10 +1405,10 @@ void onSwipe(int dir, int16_t startX, int16_t endX) {
   if (pet.awaitingStarter()) return;  // bloqueado durante la eleccion de inicial
   if (wildPromptUntil && deadlineActive(millis(), wildPromptUntil)) return;
   if (wildPromptUntil) wildPromptUntil = 0;
-  if (gameMenuOpen || navOpen || shopOpen || gatherOpen || gatherJourneyOpen || gatherRewardsOpen || daycareOpen || daycareOfferOpen) return;
+  if (gameMenuOpen || navOpen || shopOpen || gatherOpen || gatherJourneyOpen || gatherRewardsOpen || berriesOpen || daycareOpen || daycareOfferOpen) return;
   if (gameOpen || kbOpen || clockOpen || battleOpen) return;
   if (profileOpen) {
-    if (dir < 0 && startX >= 300 && profilePage < 2) {
+    if (dir < 0 && startX >= 300 && profilePage < 3) {
       profilePage++;
       if (profilePage == 1) medalScroll = 0;
       lockTouchBrief();
@@ -1522,7 +1561,7 @@ void onTap(int16_t x, int16_t y) {
   if (pet.ceremony) return;  // durante la despedida no hay botones
   // Standby is exited by a tap; it must not accidentally trigger a main-screen button.
   if (pet.sleeping && !profileOpen && !cardOpen && !navOpen && !daycareOpen &&
-      !daycareOfferOpen && !gameMenuOpen && !shopOpen && !gatherOpen && !inventoryOpen) {
+      !daycareOfferOpen && !gameMenuOpen && !shopOpen && !gatherOpen && !inventoryOpen && !berriesOpen) {
     pet.toggleLight();
     if (sleepScenePixels) { free(sleepScenePixels); sleepScenePixels = nullptr; }
     sleepSceneTried = false;
@@ -1540,12 +1579,12 @@ void onTap(int16_t x, int16_t y) {
       sfxPlay(SFX_TAP);
     } else if (profilePage == 0 && y >= 32 && y <= 92 && x >= 70 && x <= 396) {
       openKeyboard();
-    } else if (profilePage == 2 && x >= 96 && x < 370 && y >= 294 && y < 330) {
+    } else if (profilePage == 3 && x >= 96 && x < 370 && y >= 294 && y < 330) {
       profileOpen = false;
       markUiDirty();
       lockTouchBrief();
       startBattle();
-    } else if (profilePage == 2 && x >= 96 && x < 370 && y >= 338 && y < 374) {
+    } else if (profilePage == 3 && x >= 96 && x < 370 && y >= 338 && y < 374) {
       profileOpen = false;
       markUiDirty();
       lockTouchBrief();
@@ -1655,6 +1694,52 @@ void onTap(int16_t x, int16_t y) {
       navDirty = true;
       markUiDirty();
       lockTouchBrief(); sfxPlay(SFX_TAP);
+    }
+    return;
+  }
+  if (berriesOpen) {
+    if (selectedFeedBerry >= 0) {
+      uint8_t id = (uint8_t)selectedFeedBerry;
+      if (x >= 82 && x < 222 && y >= 331 && y < 384) {
+        selectedFeedBerry = -1;
+      } else if (x >= 244 && x < 384 && y >= 331 && y < 384) {
+        uint8_t before[5];
+        memcpy(before, pet.contestCondition, sizeof(before));
+        if (pet.feedOwnedBerries(id, feedQuantity)) {
+          for (uint8_t stat = 0; stat < 5; ++stat)
+            berryFeedGains[stat] = pet.contestCondition[stat] - before[stat];
+          berryFeedMaxedMask = pet.berryFeedMaxedMask;
+          berryFeedFeedbackUntil = millis() + EAT_ANIM_MS;
+          selectedFeedBerry = -1;
+          berriesOpen = false;
+          if (inventoryBerryPixels) { free(inventoryBerryPixels); inventoryBerryPixels = nullptr; }
+          inventoryBerryLoadedMask = 0;
+          markUiDirty();
+          sfxPlay(SFX_EAT);
+        } else sfxPlay(SFX_DENY);
+      } else if (y >= 240 && y < 305 && x >= 104 && x < 166 && feedQuantity > 1) {
+        --feedQuantity;
+      } else if (y >= 240 && y < 305 && x >= 300 && x < 362 &&
+                 feedQuantity < pet.berryCounts[id] && feedQuantity < 99) {
+        ++feedQuantity;
+      }
+      navDirty = true; lockTouchBrief(); return;
+    }
+    if (x >= 168 && x < 298 && y >= 405 && y < 445) {
+      berriesOpen = false;
+      if (inventoryBerryPixels) { free(inventoryBerryPixels); inventoryBerryPixels = nullptr; }
+      inventoryBerryLoadedMask = 0;
+      markUiDirty(); lockTouchBrief(); sfxPlay(SFX_TAP);
+    } else if (x >= 70 && x < 396 && y >= INVENTORY_TOP && y < INVENTORY_BOTTOM) {
+      uint8_t ids[BERRY_COUNT];
+      uint8_t count = ownedBerryIds(pet.berryCounts, ids);
+      int itemY = y - INVENTORY_TOP + berriesScroll;
+      int slot = itemY / INVENTORY_ROW_STEP;
+      if (slot < count && itemY % INVENTORY_ROW_STEP < INVENTORY_TILE_H &&
+          pet.berryCounts[ids[slot]]) {
+        selectedFeedBerry = ids[slot]; feedQuantity = 1;
+        navDirty = true; lockTouchBrief(); sfxPlay(SFX_MENU);
+      }
     }
     return;
   }
@@ -1865,16 +1950,7 @@ void onTap(int16_t x, int16_t y) {
     confirmUntil = 0;
     return;
   }
-  if (feedMenuUntil) {       // selector de comida
-    if (deadlineActive(millis(), feedMenuUntil) && y >= 288 && y <= 352 && x >= 101 && x <= 365) {
-      int item = (x - 101) / 66;
-      if (item == 3) pet.feedCandy();
-      else pet.feedBerry(item);
-      sfxPlay(SFX_EAT);
-    }
-    feedMenuUntil = 0;
-    return;
-  }
+  if (feedMenuUntil) { feedMenuUntil = 0; return; }
   if (pet.isEgg()) {
     pet.eggTap();
     sfxPlay(SFX_TAP);
@@ -1906,8 +1982,12 @@ void onTap(int16_t x, int16_t y) {
       sfxPlay(SFX_TAP);
       if (i == 0) {
         if (!pet.sleeping) {
-          feedMenuUntil = millis() + 6000;
-          sfxPlay(SFX_MENU);
+          berriesOpen = true;
+          selectedFeedBerry = -1;
+          berriesScroll = 0;
+          navDirty = true;
+          loadInventoryBerryImages();
+          lockTouchBrief(); sfxPlay(SFX_MENU);
         }
       } else if (i == 1) {
         galleryOpen = true;
@@ -2308,6 +2388,7 @@ void render() {
   if (gatherRewardsOpen) { drawGatherRewards(); return; }
   if (daycareOfferOpen) { drawDaycareOffer(); return; }
   if (daycareOpen) { drawDaycarePage(); return; }
+  if (berriesOpen) { drawBerriesPage(); return; }
   if (inventoryOpen) { drawInventoryPage(); return; }
   if (shopOpen) { drawShopPage(); return; }
   if (gatherOpen) { drawGatherPage(); return; }
@@ -2382,6 +2463,7 @@ void render() {
     }
     drawCelebration();
     drawPetEvent();
+    drawBerryFeedFeedback();
     if (pet.wantEvolveButton()) drawEvolveButton();        // CTA rojo: evolucionar
     else if (pet.canRunawayNow()) drawRunawayButton();     // CTA sombrio: escapada (abandono)
     else if (pet.wantFarewellButton()) drawFarewellButton();  // CTA dorado: despedida
@@ -2517,6 +2599,72 @@ int inventoryMaxScroll() {
       : ownedIngredientIds(pet.ingredientCounts, ingredients);
   return berryMaxScroll(owned, INVENTORY_BOTTOM - INVENTORY_TOP,
                         INVENTORY_ROW_STEP, INVENTORY_TILE_H);
+}
+
+void drawBerriesPage() {
+  navDirty = false;
+  gfx->fillScreen(UI_BG_DAY);
+  uint8_t ids[BERRY_COUNT];
+  uint8_t count = ownedBerryIds(pet.berryCounts, ids);
+  for (uint8_t slot = 0; slot < count; ++slot) {
+    int x = 70, y = INVENTORY_TOP + slot * INVENTORY_ROW_STEP - berriesScroll;
+    if (y >= INVENTORY_BOTTOM || y + INVENTORY_TILE_H <= INVENTORY_TOP) continue;
+    uint8_t id = ids[slot];
+    gfx->fillRoundRect(x, y, 326, INVENTORY_TILE_H, 10, UI_WHITE);
+    gfx->drawRoundRect(x, y, 326, INVENTORY_TILE_H, 10, UI_TRACK);
+    if (inventoryBerryPixels && (inventoryBerryLoadedMask & (1UL << id)))
+      gfx->draw16bitRGBBitmapWithTranColor(x + 6, y + 15,
+          inventoryBerryPixels + id * 48 * 48, 0, 48, 48);
+    else if (id == oran) drawButtonIcon48(ORAN_PIXELS, ORAN_PALETTE, x + 6, y + 15);
+    else if (id == pecha) drawButtonIcon48(PECHA_PIXELS, PECHA_PALETTE, x + 6, y + 15);
+    else if (id == cheri) drawButtonIcon48(CHERI_PIXELS, CHERI_PALETTE, x + 6, y + 15);
+    char name[20];
+    snprintf(name, sizeof(name), "%s", BERRY_NAMES[id]);
+    name[0] = (char)toupper((unsigned char)name[0]);
+    gfx->setTextColor(UI_INK); gfx->setTextSize(3);
+    gfx->setCursor(x + 78, y + 12); gfx->print(name);
+    gfx->setTextSize(2); gfx->setCursor(x + 78, y + 49);
+    gfx->printf("x%u", pet.berryCounts[id]);
+  }
+  gfx->fillRect(0, 0, 466, INVENTORY_TOP, UI_BG_DAY);
+  gfx->fillRect(0, INVENTORY_BOTTOM, 466, 466 - INVENTORY_BOTTOM, UI_BG_DAY);
+  gfx->setTextColor(UI_INK); gfx->setTextSize(3);
+  const char *title = "BERRIES";
+  gfx->setCursor(CX - (int)strlen(title) * 9, 40); gfx->print(title);
+  if (!count) {
+    gfx->setTextColor(UI_TRACK); gfx->setTextSize(2);
+    gfx->setCursor(CX - 30, 220); gfx->print("EMPTY");
+  }
+  drawProfileBackButton();
+  if (selectedFeedBerry >= 0) drawFeedBerryModal();
+  flushStampedFrame();
+}
+
+void drawFeedBerryModal() {
+  uint8_t id = (uint8_t)selectedFeedBerry;
+  gfx->fillRoundRect(62, 90, 342, 306, 18, UI_WHITE);
+  gfx->drawRoundRect(62, 90, 342, 306, 18, UI_INK);
+  gfx->setTextColor(UI_INK); gfx->setTextSize(3);
+  const char *name = BERRY_NAMES[id];
+  gfx->setCursor(CX - (int)strlen(name) * 9, 108); gfx->print(name);
+  if (inventoryBerryPixels && (inventoryBerryLoadedMask & (1UL << id)))
+    gfx->draw16bitRGBBitmapWithTranColor(108, 151,
+        inventoryBerryPixels + id * 48 * 48, 0, 48, 48);
+  gfx->setTextSize(2);
+  gfx->setCursor(237, 158); gfx->printf("OWNED %u", pet.berryCounts[id]);
+  gfx->setCursor(174, 215); gfx->print("HOW MANY?");
+  gfx->fillRoundRect(104, 245, 62, 55, 9, UI_BG_DAY);
+  gfx->fillRoundRect(180, 245, 106, 55, 9, UI_BG_DAY);
+  gfx->fillRoundRect(300, 245, 62, 55, 9, UI_BG_DAY);
+  gfx->setCursor(128, 261); gfx->print("<");
+  char amount[8]; snprintf(amount, sizeof(amount), "%u", feedQuantity);
+  gfx->setCursor(233 - (int)strlen(amount) * 6, 261); gfx->print(amount);
+  gfx->setCursor(324, 261); gfx->print(">");
+  gfx->fillRoundRect(82, 331, 140, 53, 10, UI_BG_DAY);
+  gfx->fillRoundRect(244, 331, 140, 53, 10, UI_BAR_OK);
+  gfx->setTextColor(UI_INK);
+  gfx->setCursor(116, 348); gfx->print("CANCEL");
+  gfx->setCursor(290, 348); gfx->print("FEED");
 }
 
 void drawInventoryPage() {
@@ -4135,7 +4283,7 @@ void scheduleNextWild(uint32_t now) {
 
 bool mainScreenReadyForWild() {
   if (screenOff || pet.awaitingStarter() || pet.isEgg() || pet.sleeping || pet.ceremony) return false;
-  if (battleOpen || gameOpen || gameMenuOpen || navOpen || shopOpen || gatherOpen || gatherJourneyOpen || gatherRewardsOpen || daycareOpen || daycareOfferOpen || profileOpen || sackOpen || cardOpen || galleryOpen || kbOpen || clockOpen || helpOpen) return false;
+  if (battleOpen || gameOpen || gameMenuOpen || navOpen || shopOpen || gatherOpen || gatherJourneyOpen || gatherRewardsOpen || berriesOpen || daycareOpen || daycareOfferOpen || profileOpen || sackOpen || cardOpen || galleryOpen || kbOpen || clockOpen || helpOpen) return false;
   if (feedMenuUntil || confirmUntil || choiceKind || bathUntil || petEventUntil) return false;
   if (pet.evolving() || pet.wantEvolveButton() || pet.canRunawayNow() || pet.wantFarewellButton()) return false;
   return true;
@@ -4175,7 +4323,7 @@ void scheduleNextPetEvent(uint32_t now) {
 
 bool mainScreenReadyForPetEvent() {
   if (screenOff || pet.awaitingStarter() || pet.isEgg() || pet.sleeping || pet.ceremony) return false;
-  if (battleOpen || gameOpen || gameMenuOpen || navOpen || shopOpen || gatherOpen || gatherJourneyOpen || gatherRewardsOpen || daycareOpen || daycareOfferOpen || profileOpen || sackOpen || cardOpen || galleryOpen || kbOpen || clockOpen || helpOpen) return false;
+  if (battleOpen || gameOpen || gameMenuOpen || navOpen || shopOpen || gatherOpen || gatherJourneyOpen || gatherRewardsOpen || berriesOpen || daycareOpen || daycareOfferOpen || profileOpen || sackOpen || cardOpen || galleryOpen || kbOpen || clockOpen || helpOpen) return false;
   if (feedMenuUntil || confirmUntil || choiceKind || bathUntil || wildPromptUntil) return false;
   if (pet.evolving() || pet.wantEvolveButton() || pet.canRunawayNow() || pet.wantFarewellButton()) return false;
   return true;
@@ -4225,7 +4373,7 @@ void acceptPetEvent() {
 
 bool mainScreenReadyForShake() {
   if (screenOff || pet.awaitingStarter() || pet.isEgg() || pet.sleeping || pet.ceremony) return false;
-  if (battleOpen || gameOpen || gameMenuOpen || navOpen || shopOpen || gatherOpen || gatherJourneyOpen || gatherRewardsOpen || daycareOpen || daycareOfferOpen || profileOpen || sackOpen || galleryOpen || kbOpen || clockOpen || helpOpen) return false;
+  if (battleOpen || gameOpen || gameMenuOpen || navOpen || shopOpen || gatherOpen || gatherJourneyOpen || gatherRewardsOpen || berriesOpen || daycareOpen || daycareOfferOpen || profileOpen || sackOpen || galleryOpen || kbOpen || clockOpen || helpOpen) return false;
   if (feedMenuUntil || confirmUntil || choiceKind || bathUntil) return false;
   if (pet.evolving()) return false;
   return true;
@@ -4237,7 +4385,7 @@ void maybeOfferMorning(uint32_t now) {
     return;
   }
   if (screenOff || pet.awaitingStarter() || pet.ceremony) return;
-  if (battleOpen || gameOpen || gameMenuOpen || navOpen || shopOpen || gatherOpen || gatherJourneyOpen || gatherRewardsOpen || daycareOpen || daycareOfferOpen || profileOpen || sackOpen || cardOpen || galleryOpen || kbOpen || clockOpen || helpOpen) return;
+  if (battleOpen || gameOpen || gameMenuOpen || navOpen || shopOpen || gatherOpen || gatherJourneyOpen || gatherRewardsOpen || berriesOpen || daycareOpen || daycareOfferOpen || profileOpen || sackOpen || cardOpen || galleryOpen || kbOpen || clockOpen || helpOpen) return;
   if (feedMenuUntil || confirmUntil || choiceKind || bathUntil || wildPromptUntil || petEventUntil) return;
   if (currentDayPhase() != 0) return;
   if (!pet.takeMorningGreeting()) return;
@@ -4574,6 +4722,52 @@ void drawWildPrompt() {
   gfx->setTextColor(UI_BG_DAY);
   gfx->setCursor(CX - strlen(T(S_LATER)) * 6, 292);
   gfx->print(T(S_LATER));
+}
+
+void drawBerryFeedFeedback() {
+  if (!berryFeedFeedbackUntil || deadlineReached(millis(), berryFeedFeedbackUntil)) {
+    berryFeedFeedbackUntil = 0;
+    return;
+  }
+  const StrId names[5] = {S_COND_COOL, S_COND_BEAUTY, S_COND_CUTE,
+                          S_COND_SMART, S_COND_TOUGH};
+  gfx->setTextSize(2);
+  // For each attribute, show the actual gain first, followed by its cap
+  // notice if this feeding reached or was already at the berry limit.
+  char lines[10][48] = {};
+  uint8_t count = 0;
+  for (uint8_t i = 0; i < 5; ++i) {
+    if (berryFeedGains[i])
+      snprintf(lines[count++], sizeof(lines[0]), "+%u %s", berryFeedGains[i], T(names[i]));
+    if (berryFeedMaxedMask & (1u << i))
+      snprintf(lines[count++], sizeof(lines[0]), T(S_BERRY_MAXED_FMT), T(names[i]));
+  }
+  if (!count) return;
+  const int rowStep = 24;
+  uint16_t maxTextWidth = 0;
+  int16_t textTop = INT16_MAX, textBottom = INT16_MIN;
+  for (uint8_t i = 0; i < count; ++i) {
+    int16_t x1, y1; uint16_t w, h;
+    gfx->getTextBounds(lines[i], 0, 0, &x1, &y1, &w, &h);
+    if (w > maxTextWidth) maxTextWidth = w;
+    int16_t lineTop = i * rowStep + y1;
+    if (lineTop < textTop) textTop = lineTop;
+    if (lineTop + h > textBottom) textBottom = lineTop + h;
+  }
+  const int top = 118;
+  const int boxWidth = maxTextWidth + 28;
+  const int boxHeight = textBottom - textTop + 24;
+  const int boxX = CX - boxWidth / 2;
+  gfx->fillRoundRect(boxX, top, boxWidth, boxHeight, 12, UI_WHITE);
+  gfx->drawRoundRect(boxX, top, boxWidth, boxHeight, 12, UI_INK);
+  gfx->setTextColor(UI_INK);
+  for (uint8_t i = 0; i < count; ++i) {
+    int16_t x1, y1; uint16_t w, h;
+    gfx->getTextBounds(lines[i], 0, 0, &x1, &y1, &w, &h);
+    gfx->setCursor(boxX + (boxWidth - (int)w) / 2 - x1,
+                   top + 12 - textTop + i * rowStep);
+    gfx->print(lines[i]);
+  }
 }
 
 void drawPetEvent() {
@@ -6356,16 +6550,66 @@ void drawProfileBackButton() {
   gfx->print(back);
 }
 
+void renderConditionPage() {
+  gfx->setTextColor(UI_INK);
+  gfx->setTextSize(3);
+  const char *title = T(S_CONDITION);
+  gfx->setCursor(CX - (int)strlen(title) * 9, 36);
+  gfx->print(title);
+  // The outer pentagon is the 255 maximum; the inner rings are 1/4, 1/2,
+  // and 3/4. The filled polygon reflects the current pet's five values.
+  for (uint8_t ring = 1; ring <= 4; ++ring) {
+    ConditionPoint points[5];
+    for (uint8_t i = 0; i < 5; ++i)
+      points[i] = conditionPoint((uint8_t)(ring == 4 ? 255 : ring * 64), i);
+    for (uint8_t i = 0; i < 5; ++i) {
+      uint8_t next = (i + 1) % 5;
+      gfx->drawLine(points[i].x, points[i].y, points[next].x, points[next].y, UI_TRACK);
+    }
+  }
+  ConditionPoint values[5];
+  for (uint8_t i = 0; i < 5; ++i) {
+    values[i] = conditionPoint(pet.contestCondition[i], i);
+    gfx->drawLine(CONDITION_CENTER.x, CONDITION_CENTER.y,
+                  CONDITION_OUTER[i].x, CONDITION_OUTER[i].y, UI_TRACK);
+  }
+  const uint16_t fill = C565(0x54, 0xb5, 0xb1);
+  const uint16_t edge = C565(0x18, 0x65, 0x80);
+  for (uint8_t i = 0; i < 5; ++i) {
+    uint8_t next = (i + 1) % 5;
+    gfx->fillTriangle(CONDITION_CENTER.x, CONDITION_CENTER.y,
+                      values[i].x, values[i].y, values[next].x, values[next].y, fill);
+    gfx->drawLine(values[i].x, values[i].y, values[next].x, values[next].y, edge);
+    gfx->fillCircle(values[i].x, values[i].y, 3, edge);
+  }
+  const StrId names[5] = {S_COND_COOL, S_COND_BEAUTY, S_COND_CUTE, S_COND_SMART, S_COND_TOUGH};
+  // Every vertex uses the same two-line format: name above value. The lower
+  // labels use the available space above the page dots and BACK button.
+  const int16_t labelCx[5] = {233, 391, 318, 148, 75};
+  const int16_t labelY[5] = {71, 142, 296, 296, 142};
+  gfx->setTextSize(2);
+  for (uint8_t i = 0; i < 5; ++i) {
+    const char *name = T(names[i]);
+    gfx->setCursor(labelCx[i] - (int)strlen(name) * 6, labelY[i]);
+    gfx->print(name);
+    char value[4];
+    snprintf(value, sizeof(value), "%u", pet.contestCondition[i]);
+    gfx->setCursor(labelCx[i] - (int)strlen(value) * 6, labelY[i] + 22);
+    gfx->print(value);
+  }
+}
+
 void renderSwipeProfilePages() {
   if (profilePage == 0) renderSwipeProfile();
   else {
     gfx->fillScreen(UI_BG_DAY);
     if (profilePage == 1) renderCardMedals();
+    else if (profilePage == 2) renderConditionPage();
     else renderCardStats();
   }
-  // Three-page indicator above BACK: Profile, Medals, Battle.
-  for (int i = 0; i < 3; i++) {
-    int x = CX + (i - 1) * 24;
+  // Four-page indicator above BACK: Profile, Medals, Condition, Battle.
+  for (int i = 0; i < 4; i++) {
+    int x = CX + (i * 24 - 36);
     if (i == profilePage) gfx->fillCircle(x, 385, 5, UI_INK);
     else gfx->drawCircle(x, 385, 4, UI_INK);
   }

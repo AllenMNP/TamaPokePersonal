@@ -123,6 +123,9 @@ public:
   // genes (90-110%, se tiran al eclosionar) y entrenamiento (0-100)
   uint8_t geneAtk = 100, geneDef = 100, geneSpe = 100;
   uint8_t trAtk = 0, trDef = 0, trSpe = 0;
+  uint8_t contestCondition[5] = {}; // Cool, Beauty, Cute, Smart, Tough (0..255)
+  uint8_t berryConditionGains[5] = {}; // lifetime berry points per stat (max 5)
+  uint8_t berryFeedMaxedMask = 0; // transient feedback for the last feeding
   bool berryKnown = false;  // ya descubrio su baya favorita
   bool shiny = false;       // variante de color rara (se sortea en el huevo)
   uint32_t ageMinutes = 0;
@@ -200,6 +203,7 @@ public:
   // Acciones (botones tactiles)
   void feed();              // baya roja (compatibilidad)
   void feedBerry(uint8_t color);  // 0 roja, 1 azul, 2 verde
+  bool feedOwnedBerries(uint8_t berry, uint16_t quantity);
   void feedCandy();
   bool lovesBerry(uint8_t color) const {
     return !isEgg() && (speciesId % 3) == color;  // gusto oculto por especie
@@ -418,5 +422,6 @@ private:
   ExpeditionItem expeditionRewardFor(ExpeditionSite site, uint8_t minutes, uint8_t luckRoll, uint8_t itemRoll) const;
   void save();
   void load();
+  void initContestCondition();
   static uint8_t clamp100(int v) { return v < 0 ? 0 : (v > 100 ? 100 : v); }
 };

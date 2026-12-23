@@ -1360,6 +1360,73 @@ static void testExpeditionWalkingBonus() {
   EXPECT_EQ(blocked.claimExpedition(1900),EXP_ITEM_NONE);
 }
 
+static void testOwnedBerryFeeding() {
+  Pet ten;
+  ten.begin();
+  ten.chooseStarter(7);
+  ten.eggTap(); ten.eggTap(); ten.eggTap();
+  ten.berryCounts[cheri] = 10;
+  EXPECT_TRUE(ten.feedOwnedBerries(cheri, 10));
+  EXPECT_EQ(ten.contestCondition[0], 5);
+  EXPECT_EQ(ten.berryConditionGains[0], 5);
+  EXPECT_TRUE(ten.berryFeedMaxedMask & 1u);
+  EXPECT_EQ(ten.berryCounts[cheri], 0);
+
+  Pet pet;
+  pet.begin();
+  pet.chooseStarter(7);
+  pet.eggTap(); pet.eggTap(); pet.eggTap();
+  pet.berryCounts[cheri] = 2;
+  pet.berryCounts[oran] = 3;
+  EXPECT_TRUE(!pet.feedOwnedBerries(cheri, 0));
+  EXPECT_TRUE(!pet.feedOwnedBerries(cheri, 3));
+  EXPECT_TRUE(!pet.feedOwnedBerries(BERRY_COUNT, 1));
+  EXPECT_EQ(pet.berryCounts[cheri], 2);
+  EXPECT_TRUE(pet.feedOwnedBerries(cheri, 2));
+  EXPECT_EQ(pet.berryCounts[cheri], 0);
+  EXPECT_EQ(pet.contestCondition[0], 2);
+  EXPECT_TRUE(pet.feedOwnedBerries(oran, 3));
+  EXPECT_EQ(pet.berryCounts[oran], 0);
+  EXPECT_EQ(pet.contestCondition[0], 5); // mock random chooses first matching flavor
+  EXPECT_EQ(pet.berryConditionGains[0], 5);
+  EXPECT_TRUE(pet.berryFeedMaxedMask & 1u);
+  for (int i = 1; i < 5; ++i) EXPECT_EQ(pet.contestCondition[i], 0);
+  pet.berryCounts[cheri] = 10;
+  EXPECT_TRUE(pet.feedOwnedBerries(cheri, 10));
+  EXPECT_EQ(pet.berryCounts[cheri], 0);
+  EXPECT_EQ(pet.contestCondition[0], 5); // still feeds, never exceeds five berry points
+  EXPECT_TRUE(pet.berryFeedMaxedMask & 1u);
+  EXPECT_TRUE(pet.eating()); // Home can use the existing PMD_EAT animation
+  pet.contestCondition[0] = 255;
+  pet.berryCounts[cheri] = 1;
+  EXPECT_TRUE(pet.feedOwnedBerries(cheri, 1));
+  EXPECT_EQ(pet.contestCondition[0], 255);
+  pet.begin();
+  EXPECT_EQ(pet.berryCounts[cheri], 0);
+  EXPECT_EQ(pet.contestCondition[0], 255);
+  EXPECT_EQ(pet.berryConditionGains[0], 5);
+}
+
+static void testContestConditionPreviewAndReset() {
+  Pet newborn;
+  newborn.begin();
+  newborn.newEgg();
+  newborn.chooseStarter(258);
+  newborn.eggTap(); newborn.eggTap(); newborn.eggTap();
+  for (uint8_t value : newborn.contestCondition) EXPECT_EQ(value, 0);
+  newborn.begin();
+  for (uint8_t value : newborn.contestCondition) EXPECT_EQ(value, 0);
+  newborn.contestCondition[0] = 255;
+  newborn.contestCondition[4] = 250;
+  newborn.toggleLight(); // ordinary saves must persist 8-bit values
+  newborn.begin();
+  EXPECT_EQ(newborn.contestCondition[0], 255);
+  EXPECT_EQ(newborn.contestCondition[4], 250);
+  newborn.newEgg();
+  for (uint8_t value : newborn.contestCondition) EXPECT_EQ(value, 0);
+  for (uint8_t value : newborn.berryConditionGains) EXPECT_EQ(value, 0);
+}
+
 static void testDaycarePaymentAndCare() {
   const uint32_t atSeven = 19UL * 3600UL;
   const uint32_t atEight = 20UL * 3600UL;
@@ -1496,6 +1563,8 @@ static void testGatherBerryCountsAndLegacyRestore() {
 }
 
 int main() {
+  testOwnedBerryFeeding();
+  testContestConditionPreviewAndReset();
   testDaycarePaymentAndCare();
   testShopPurchaseAndBackup();
   testGatherBerryCountsAndLegacyRestore();

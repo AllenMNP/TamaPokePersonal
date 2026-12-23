@@ -71,6 +71,8 @@ static const char *const STRINGS[LANG_COUNT][STR_COUNT] = {
     "Vinculo 50+", "NIVEL", "EDAD", "VOLVER", "MENU", "TIENDA", "RECOGER", "MONEDAS", "BAYA ARANJA", "PRONTO", "COCINAR", "PRADERAS", "BAYA MELOC", "BAYA ZREZA", "PLAYA", "CANON", "CIUDAD", "LAGO", "NIEVE", "MONTANA", "RECOGIENDO...",  "RECOGIDO",
     "GUARDERIA", "RECOGER",
     "Deja tu Pokemon", "en la guarderia", "hasta las 8 PM", "por $10.", "Monedas: $%u", "ACEPTAR", "SIN $", "CERRADO",
+    "CONDICION", "ESTILO", "BELLEZA", "DULZURA", "INGENIO", "FUERZA",
+    "Max %s de bayas",
   },
   // ---------------- EN ----------------
   {
@@ -135,6 +137,8 @@ static const char *const STRINGS[LANG_COUNT][STR_COUNT] = {
     "Need bond 50+", "LEVEL", "AGE", "BACK", "MENU", "SHOP", "GATHER", "COINS", "ORAN BERRY", "COMING SOON", "COOK", "GRASSLANDS", "PECHA BERRY", "CHERI BERRY", "BEACH", "CANYON", "CITY", "LAKE", "SNOW", "MOUNTAIN", "GATHERING...",  "GATHERED",
     "DAYCARE", "RETRIEVE",
     "Drop off Pokemon", "at the Daycare", "until 8:00 PM", "for $10.", "Balance: $%u", "ACCEPT", "NOT ENOUGH $", "CLOSED",
+    "CONDITION", "COOL", "BEAUTY", "CUTE", "SMART", "TOUGH",
+    "Maxed %s From Berry",
   },
   // ---------------- FR ----------------
   {
@@ -199,6 +203,8 @@ static const char *const STRINGS[LANG_COUNT][STR_COUNT] = {
     "Lien 50 requis", "NIVEAU", "AGE", "RETOUR", "MENU", "BOUTIQUE", "RECOLTE", "PIECES", "BAIE ORAN", "BIENTOT", "CUISINER", "PRAIRIES", "BAIE PECHA", "BAIE CERIZ", "PLAGE", "CANYON", "VILLE", "LAC", "NEIGE", "MONTAGNE", "RECOLTE...",  "RECOLTE",
     "GARDERIE", "RECUPERER",
     "Deposez Pokemon", "a la garderie", "jusqu'a 20 h", "pour $10.", "Solde: $%u", "ACCEPTER", "PAS ASSEZ $", "FERME",
+    "CONDITION", "STYLE", "BEAUTE", "MIGNON", "ESPRIT", "ROBUSTE",
+    "Max %s par baie",
   },
   // ---------------- DE ----------------
   {
@@ -263,6 +269,8 @@ static const char *const STRINGS[LANG_COUNT][STR_COUNT] = {
     "Bindung 50 noetig", "LEVEL", "ALTER", "ZURUECK", "MENUE", "LADEN", "SAMMELN", "MUENZEN", "ORANBEERE", "BALD", "KOCHEN", "GRASLAND", "PIRSIFBEERE", "JONAGOBEERE", "STRAND", "CANYON", "STADT", "SEE", "SCHNEE", "BERG", "SAMMLE...",  "GESAMMELT",
     "TAGESPFLEGE", "ABHOLEN",
     "Pokemon abgeben", "in Tagespflege", "bis 20 Uhr", "fuer $10.", "Guthaben: $%u", "ANNEHMEN", "ZU WENIG $", "ZU",
+    "KONDITION", "COOL", "SCHON", "SUSS", "KLUG", "STARK",
+    "Max %s durch Beeren",
   },
   // ---------------- IT ----------------
   {
@@ -327,6 +335,8 @@ static const char *const STRINGS[LANG_COUNT][STR_COUNT] = {
     "Legame 50+", "LIVELLO", "ETA", "INDIETRO", "MENU", "NEGOZIO", "RACCOGLI", "MONETE", "BACCARAN", "PRESTO", "CUCINARE", "PRATERIE", "BACCAPESCA", "BACCALIEGIA", "SPIAGGIA", "CANYON", "CITTA", "LAGO", "NEVE", "MONTAGNA", "RACCOLTA...",  "RACCOLTO",
     "ASILO", "RITIRA",
     "Lascia Pokemon", "all'asilo", "fino alle 20", "per $10.", "Saldo: $%u", "ACCETTA", "SOLDI INSUF.", "CHIUSO",
+    "CONDIZIONE", "STILE", "BELLEZZA", "CARINO", "FURBO", "FORTE",
+    "Max %s da bacche",
   },
   // ---------------- PT ----------------
   {
@@ -391,6 +401,8 @@ static const char *const STRINGS[LANG_COUNT][STR_COUNT] = {
     "Laco 50+", "NIVEL", "IDADE", "VOLTAR", "MENU", "LOJA", "COLETAR", "MOEDAS", "BAGA ORAN", "EM BREVE", "COZINHAR", "PRADARIAS", "BAGA PESCO", "BAGA CEREJA", "PRAIA", "CANION", "CIDADE", "LAGO", "NEVE", "MONTANHA", "COLETANDO...",  "COLETADO",
     "CRECHE", "RETIRAR",
     "Deixe Pokemon", "na creche", "ate as 20 h", "por $10.", "Saldo: $%u", "ACEITAR", "SEM $", "FECHADO",
+    "CONDICAO", "ESTILO", "BELEZA", "FOFO", "SABIO", "FORTE",
+    "Max %s de bagas",
   }
 };
 

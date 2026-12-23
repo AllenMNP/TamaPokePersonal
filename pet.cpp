@@ -3,11 +3,13 @@
 #include "audio.h"
 #include "dayphase.h"
 #include "daycare_policy.h"
+#include "berry_flavors.h"
 
 namespace {
 constexpr uint32_t BACKUP_MAGIC = 0x314B4254UL; // TBK1
 constexpr uint16_t BACKUP_VERSION = 3;
 struct ShopData { uint16_t coins; uint16_t counts[INGREDIENT_COUNT]; };
+struct __attribute__((packed)) ConditionData { int16_t species; uint8_t values[5]; };
 static_assert(sizeof(ShopData) == 2 + 2 * INGREDIENT_COUNT, "shop data must be packed");
 struct __attribute__((packed)) PetBackup {
   uint32_t magic; uint16_t version, length; uint32_t checksum;
@@ -83,7 +85,34 @@ void Pet::begin() {
   lastTick = millis();
 }
 
+void Pet::initContestCondition() {
+  memset(contestCondition, 0, sizeof(contestCondition));
+  memset(berryConditionGains, 0, sizeof(berryConditionGains));
+  berryFeedMaxedMask = 0;
+  if (prefs.getBytesLength("berrycond") == sizeof(berryConditionGains))
+    prefs.getBytes("berrycond", berryConditionGains, sizeof(berryConditionGains));
+  for (uint8_t &points : berryConditionGains) if (points > 5) points = 5;
+  ConditionData stored = {};
+  if (prefs.getBytesLength("condition") == sizeof(stored) &&
+      prefs.getBytes("condition", &stored, sizeof(stored)) == sizeof(stored) &&
+      stored.species == speciesId) {
+    memcpy(contestCondition, stored.values, sizeof(contestCondition));
+  } else if (speciesId == 258) {
+    // Mudkip preview; other Pokemon and new pets begin at zero.
+    const uint8_t preview[5] = {50, 100, 150, 200, 250};
+    memcpy(contestCondition, preview, sizeof(preview));
+    ConditionData next = {speciesId, {50, 100, 150, 200, 250}};
+    prefs.putBytes("condition", &next, sizeof(next));
+  }
+}
+
 void Pet::newEgg() {
+  memset(contestCondition, 0, sizeof(contestCondition));
+  memset(berryConditionGains, 0, sizeof(berryConditionGains));
+  berryFeedMaxedMask = 0;
+  prefs.putBytes("berrycond", berryConditionGains, sizeof(berryConditionGains));
+  ConditionData condition = {-1, {}};
+  prefs.putBytes("condition", &condition, sizeof(condition));
   daycareEndEpoch = 0;
   prefs.putUInt("dcend", 0);
   // The wallet belongs to the current pet; keep the trainer's ingredients.
@@ -360,8 +389,17 @@ bool Pet::importBackup(const uint8_t *data, size_t length) {
   // NVS-only deadline across a restore of a different pet.
   daycareEndEpoch = 0;
   prefs.putUInt("dcend", 0);
+  ConditionData condition = {-1, {}};
+  prefs.putBytes("condition", &condition, sizeof(condition));
   fullness=b.fullness;joy=b.joy;energy=b.energy;hygiene=b.hygiene;poops=b.poops;weight=b.weight;geneAtk=b.geneAtk;geneDef=b.geneDef;geneSpe=b.geneSpe;trAtk=b.trAtk;trDef=b.trDef;trSpe=b.trSpe;berryKnown=b.berryKnown;shiny=b.shiny;eggShiny=b.eggShiny;starterPick=b.starterPick;eggTaps=b.eggTaps;careMistakes=b.careMistakes;lastEnd=b.lastEnd;bond=b.bond;collectionFrame=b.collectionFrame;dailyGoalDone=b.dailyGoalDone;expeditionRewardItem=b.expeditionRewardItem;expeditionSite=b.expeditionSite;hoennSealMask=b.hoennSealMask & 7;stepDailyRewardMask=b.stepDailyRewardMask;stepMilestoneMask=b.stepMilestoneMask;pendingStepRewardMask=b.pendingStepRewardMask;shakeCountToday=b.shakeCountToday;walkJoyToday=b.walkJoyToday;walkJoyHour=b.walkJoyHour;walkBondToday=b.walkBondToday;evoDeclinedLv=b.evoDeclinedLv;
-  speciesId=b.speciesId;eggTarget=b.eggTarget;ageMinutes=b.ageMinutes;lastSeenEpoch=b.lastSeenEpoch;lastCareDay=b.lastCareDay;lastPetInteractMinute=b.lastPetInteractMinute;dailyGoalDay=b.dailyGoalDay;expeditionEndEpoch=b.expeditionEndEpoch;stepDay=b.stepDay;stepsToday=b.stepsToday;stepsTotal=b.stepsTotal;lastMorningDay=b.lastMorningDay;shakeDay=b.shakeDay;walkDay=b.walkDay;walkHour=b.walkHour;evoDeclinedAge=b.evoDeclinedAge;streak=b.streak;bestStreak=b.bestStreak;medals=b.medals;totalMedals=b.totalMedals;lastMilestone=b.lastMilestone;gameHi=b.gameHi;strHi=b.strHi;catchHi=b.catchHi;memoHi=b.memoHi;cleanHi=b.cleanHi;typeHi=b.typeHi;battleWins=b.battleWins;battleLosses=b.battleLosses;battleStreak=b.battleStreak;bestBattleStreak=b.bestBattleStreak;dexRewardMask=b.dexRewardMask;
+  speciesId=b.speciesId;
+  memset(contestCondition, 0, sizeof(contestCondition));
+  memset(berryConditionGains, 0, sizeof(berryConditionGains));
+  berryFeedMaxedMask = 0;
+  prefs.putBytes("berrycond", berryConditionGains, sizeof(berryConditionGains));
+  ConditionData restoredCondition = {speciesId, {}};
+  prefs.putBytes("condition", &restoredCondition, sizeof(restoredCondition));
+  eggTarget=b.eggTarget;ageMinutes=b.ageMinutes;lastSeenEpoch=b.lastSeenEpoch;lastCareDay=b.lastCareDay;lastPetInteractMinute=b.lastPetInteractMinute;dailyGoalDay=b.dailyGoalDay;expeditionEndEpoch=b.expeditionEndEpoch;stepDay=b.stepDay;stepsToday=b.stepsToday;stepsTotal=b.stepsTotal;lastMorningDay=b.lastMorningDay;shakeDay=b.shakeDay;walkDay=b.walkDay;walkHour=b.walkHour;evoDeclinedAge=b.evoDeclinedAge;streak=b.streak;bestStreak=b.bestStreak;medals=b.medals;totalMedals=b.totalMedals;lastMilestone=b.lastMilestone;gameHi=b.gameHi;strHi=b.strHi;catchHi=b.catchHi;memoHi=b.memoHi;cleanHi=b.cleanHi;typeHi=b.typeHi;battleWins=b.battleWins;battleLosses=b.battleLosses;battleStreak=b.battleStreak;bestBattleStreak=b.bestBattleStreak;dexRewardMask=b.dexRewardMask;
   memcpy(berryCounts, b.berryCounts, sizeof(berryCounts));
   prefs.putBytes("berries", berryCounts, sizeof(berryCounts));
   coins = b.coins; memcpy(ingredientCounts, b.ingredientCounts, sizeof(ingredientCounts));
@@ -771,6 +809,12 @@ void Pet::release() {
 
 void Pet::hatch() {
   speciesId = eggTarget;
+  memset(contestCondition, 0, sizeof(contestCondition));
+  memset(berryConditionGains, 0, sizeof(berryConditionGains));
+  berryFeedMaxedMask = 0;
+  prefs.putBytes("berrycond", berryConditionGains, sizeof(berryConditionGains));
+  ConditionData newCondition = {speciesId, {}};
+  prefs.putBytes("condition", &newCondition, sizeof(newCondition));
   shiny = eggShiny;
   // genes del individuo: 90-110% por stat (cada crianza es unica)
   geneAtk = 90 + random(21);
@@ -947,6 +991,9 @@ void Pet::evolveTo(int16_t target) {
   if (!canEvolveTo(target)) return;
   prevSpeciesId = speciesId;
   speciesId = target;
+  ConditionData condition = {speciesId, {}};
+  memcpy(condition.values, contestCondition, sizeof(contestCondition));
+  prefs.putBytes("condition", &condition, sizeof(condition));
   registerSpecies(speciesId);
   sfxPlay(SFX_EVOLVE);
   evolveUntil = millis() + EVOLVE_ANIM_MS;
@@ -984,6 +1031,35 @@ void Pet::feedBerry(uint8_t color) {
   registerCare();
   noteDailyGoal(DAILY_GOAL_CARE, 1);
   save();
+}
+
+bool Pet::feedOwnedBerries(uint8_t berry, uint16_t quantity) {
+  if (ceremony != CER_NONE || isEgg() || sleeping || berry >= BERRY_COUNT ||
+      !quantity || quantity > berryCounts[berry]) return false;
+  // Consume one berry per roll; a multi-flavor berry awards exactly one
+  // condition point, never one point in every matching category.
+  berryFeedMaxedMask = 0;
+  for (uint16_t i = 0; i < quantity; ++i) {
+    uint8_t count = berryFlavorCount(berry);
+    uint8_t chosen = count ? berryFlavorChoice(berry, (uint8_t)random(count)) : 5;
+    if (chosen < 5) {
+      if (berryConditionGains[chosen] < 5 && contestCondition[chosen] < 255) {
+        contestCondition[chosen]++;
+        berryConditionGains[chosen]++;
+      }
+      if (berryConditionGains[chosen] >= 5 || contestCondition[chosen] == 255)
+        berryFeedMaxedMask |= (1u << chosen);
+    }
+    fullness = clamp100(fullness + 25);
+  }
+  berryCounts[berry] -= quantity;
+  prefs.putBytes("berries", berryCounts, sizeof(berryCounts));
+  prefs.putBytes("berrycond", berryConditionGains, sizeof(berryConditionGains));
+  eatUntil = millis() + EAT_ANIM_MS;
+  registerCare();
+  noteDailyGoal(DAILY_GOAL_CARE, 1);
+  save();
+  return true;
 }
 
 void Pet::feedCandy() {
@@ -1811,6 +1887,10 @@ void Pet::save() {
   prefs.putUChar("edlv", evoDeclinedLv);
   prefs.putUInt("edage", evoDeclinedAge);
   prefs.putString("nick", nick);
+  prefs.putBytes("berrycond", berryConditionGains, sizeof(berryConditionGains));
+  ConditionData condition = {speciesId, {}};
+  memcpy(condition.values, contestCondition, sizeof(contestCondition));
+  prefs.putBytes("condition", &condition, sizeof(condition));
 }
 
 void Pet::load() {
@@ -1848,6 +1928,7 @@ void Pet::load() {
     int8_t oldT = prefs.getChar("eggT", 0);
     eggTarget = (oldT >= 0 && oldT < 9) ? OLD2DEX[oldT] : 4;
   }
+  initContestCondition();
   eggTaps = prefs.getUChar("crack", 0);
   careMistakes = prefs.getUChar("mist", 0);
   sleeping = prefs.getBool("sleep", false);
