@@ -204,6 +204,7 @@ public:
   void feed();              // baya roja (compatibilidad)
   void feedBerry(uint8_t color);  // 0 roja, 1 azul, 2 verde
   bool feedOwnedBerries(uint8_t berry, uint16_t quantity);
+  bool cookRecipe(uint8_t recipe);
   void feedCandy();
   bool lovesBerry(uint8_t color) const {
     return !isEgg() && (speciesId % 3) == color;  // gusto oculto por especie

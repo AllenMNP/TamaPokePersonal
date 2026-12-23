@@ -51,6 +51,21 @@ The default scenes transfer includes Sleep alongside Daycare and the six
 landscapes. The partner's animated Sleep sprite is drawn over the sleeper's
 belly; the reference screenshot is only a placement guide.
 
+## Cook recipe icons (local preview)
+
+Five offering images are fetched from the [Pokémon Café ReMix offerings
+list](https://pokemon-cafe-remix.fandom.com/wiki/Offerings) and packed as
+48×48 transparent RGB565 SD icons. They belong to their respective rights
+holders; **do not publish or distribute these assets without permission**.
+
+```bash
+uv run --no-project --with pillow python tools/make_cook_recipes.py
+.venv/bin/python tools/send_cook_recipes.py --port /dev/cu.usbmodem2101
+```
+
+The firmware reads `cook-{lilligant,pachirisu,brionne,teddiursa,litwick}.rgb565`
+from SD root. They are not part of the landscape `send_scenes.py` flow.
+
 ## Binary formats
 
 Defined in the header of each packer and parsed in `sdmon.cpp`:

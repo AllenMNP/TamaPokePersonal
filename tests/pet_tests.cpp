@@ -8,6 +8,7 @@
 #include "time_utils.h"
 #include "dayphase.h"
 #include "daycare_policy.h"
+#include "cook_recipes.h"
 #include "thumb_format.h"
 #include "gather_flow.h"
 
@@ -1360,6 +1361,39 @@ static void testExpeditionWalkingBonus() {
   EXPECT_EQ(blocked.claimExpedition(1900),EXP_ITEM_NONE);
 }
 
+static void testCookRecipes() {
+  Pet pet;
+  pet.begin();
+  pet.chooseStarter(7);
+  pet.eggTap(); pet.eggTap(); pet.eggTap();
+  EXPECT_TRUE(!pet.cookRecipe(0));
+  EXPECT_TRUE(!pet.cookRecipe(COOK_RECIPE_COUNT));
+  for (uint8_t i = 0; i < INGREDIENT_COUNT; ++i) pet.ingredientCounts[i] = 2;
+  pet.fullness = 10;
+  const uint8_t expected[COOK_RECIPE_COUNT] = {0, 4, 1, 3, 2};
+  for (uint8_t recipe = 0; recipe < COOK_RECIPE_COUNT; ++recipe) {
+    if (recipe >= 2) pet.ingredientCounts[egg]++;
+    if (recipe >= 2) pet.ingredientCounts[apple]++;
+    if (recipe >= 2) pet.ingredientCounts[milk]++;
+    if (recipe >= 2) pet.ingredientCounts[cacao]++;
+    EXPECT_TRUE(pet.cookRecipe(recipe));
+    EXPECT_EQ(pet.contestCondition[expected[recipe]], 5);
+    EXPECT_TRUE(pet.eating());
+  }
+  EXPECT_EQ(pet.berryConditionGains[0], 0);
+  EXPECT_EQ(pet.ingredientCounts[milk], 0);
+  EXPECT_TRUE(!pet.cookRecipe(0));
+  pet.ingredientCounts[egg] = pet.ingredientCounts[apple] =
+      pet.ingredientCounts[milk] = pet.ingredientCounts[cacao] = 1;
+  pet.contestCondition[0] = 253;
+  EXPECT_TRUE(pet.cookRecipe(0));
+  EXPECT_EQ(pet.contestCondition[0], 255);
+  EXPECT_EQ(pet.berryConditionGains[0], 0); // cooking ignores berry cap
+  pet.begin();
+  EXPECT_EQ(pet.contestCondition[0], 255);
+  EXPECT_EQ(pet.ingredientCounts[milk], 0);
+}
+
 static void testOwnedBerryFeeding() {
   Pet ten;
   ten.begin();
@@ -1563,6 +1597,7 @@ static void testGatherBerryCountsAndLegacyRestore() {
 }
 
 int main() {
+  testCookRecipes();
   testOwnedBerryFeeding();
   testContestConditionPreviewAndReset();
   testDaycarePaymentAndCare();

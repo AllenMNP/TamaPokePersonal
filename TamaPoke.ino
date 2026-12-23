@@ -25,6 +25,7 @@
 #include "gather_flow.h"
 #include "berry_catalog.h"
 #include "berry_flavors.h"
+#include "cook_recipes.h"
 #include "ingredient_catalog.h"
 #include "inventory_list.h"
 #include "pokeball_icon.h"
@@ -160,6 +161,10 @@ bool gameMenuOpen = false;
 bool navOpen = false, shopOpen = false, gatherOpen = false, inventoryOpen = false, daycareOpen = false;
 bool daycareOfferOpen = false;
 bool berriesOpen = false;
+bool cookOpen = false;
+int8_t selectedCookRecipe = -1;
+uint16_t *cookRecipePixels = nullptr;
+uint8_t cookRecipeLoadedMask = 0;
 uint8_t berryFeedGains[5] = {};
 uint8_t berryFeedMaxedMask = 0;
 uint32_t berryFeedFeedbackUntil = 0;
@@ -323,6 +328,10 @@ void drawGatherJourney();
 void drawGatherRewards();
 void drawInventoryPage();
 void drawBerriesPage();
+void drawCookPage();
+void drawCookIcon(uint8_t recipe, int x, int y, uint8_t scale);
+void loadCookRecipeImages();
+void closeCookPage();
 void drawFeedBerryModal();
 void drawBerryFeedFeedback();
 int inventoryMaxScroll();
@@ -469,6 +478,7 @@ const char *screenName() {
   if (gatherOpen) return "gather";
   if (inventoryOpen) return "inventory";
   if (berriesOpen) return "berries";
+  if (cookOpen) return "cook";
   if (daycareOpen) return "daycare";
   if (daycareOfferOpen) return "daycare-offer";
   if (shopOpen) return "shop";
@@ -488,7 +498,7 @@ bool staticScreenClean() {
   if (cardOpen) return !cardDirty;
   if (gameMenuOpen) return !gameMenuDirty;
   if (gatherJourneyOpen) return false;
-  if (navOpen || gatherOpen || gatherRewardsOpen || inventoryOpen || berriesOpen) return !navDirty;
+  if (navOpen || gatherOpen || gatherRewardsOpen || inventoryOpen || berriesOpen || cookOpen) return !navDirty;
   if (daycareOfferOpen) return false; // balance and closing time can change
   if (shopOpen) return false;  // partner's idle sprite animates
   return false;
@@ -582,7 +592,7 @@ void ensureMon() {
 bool mainScreenReadyForAmbientSound() {
   if (audioMode() != SOUND_FULL || screenOff || dimStage > 0) return false;
   if (pet.awaitingStarter() || pet.isEgg() || pet.sleeping || pet.ceremony) return false;
-  if (battleOpen || gameOpen || gameMenuOpen || navOpen || shopOpen || gatherOpen || gatherJourneyOpen || gatherRewardsOpen || profileOpen || sackOpen || cardOpen || galleryOpen || kbOpen || clockOpen || helpOpen) return false;
+  if (battleOpen || gameOpen || gameMenuOpen || navOpen || shopOpen || cookOpen || gatherOpen || gatherJourneyOpen || gatherRewardsOpen || profileOpen || sackOpen || cardOpen || galleryOpen || kbOpen || clockOpen || helpOpen) return false;
   if (feedMenuUntil || confirmUntil || choiceKind || bathUntil || wildPromptUntil || petEventUntil) return false;
   if (pet.evolving() || pet.wantEvolveButton() || pet.canRunawayNow() || pet.wantFarewellButton()) return false;
   return true;
@@ -610,7 +620,7 @@ uint16_t renderIntervalMs() {
   if (daycareOpen) return powerSave ? 300 : 180;
   if (pet.sleeping && !pet.isEgg()) return powerSave ? 350 : 200;
   if (navOpen || daycareOfferOpen) return powerSave ? 120 : 60;
-  if (inventoryOpen || berriesOpen) return powerSave ? 120 : 60;
+  if (inventoryOpen || berriesOpen || cookOpen) return powerSave ? 120 : 60;
   if (galleryOpen || cardOpen || kbOpen || clockOpen || helpOpen || gameMenuOpen || gatherOpen || gatherRewardsOpen) return powerSave ? 650 : 320;
   if (!powerSave) return 100;
   if (dimStage >= 2) return 650;
@@ -626,7 +636,7 @@ bool lightSleepAllowed(uint32_t now) {
   if (gameOpen || sackOpen || battleOpen || bathUntil) return false;
   if (pet.awaitingStarter() || feedMenuUntil || confirmUntil || choiceKind || wildPromptUntil || petEventUntil) return false;
   if (pet.evolving() || pet.ceremony || pet.eating() || pet.showHeart()) return false;
-  if (galleryOpen || cardOpen || profileOpen || kbOpen || clockOpen || helpOpen || gameMenuOpen || navOpen || shopOpen || gatherOpen || gatherJourneyOpen || gatherRewardsOpen || inventoryOpen || berriesOpen || daycareOpen || daycareOfferOpen) return false;
+  if (galleryOpen || cardOpen || profileOpen || kbOpen || clockOpen || helpOpen || gameMenuOpen || navOpen || shopOpen || gatherOpen || gatherJourneyOpen || gatherRewardsOpen || inventoryOpen || berriesOpen || cookOpen || daycareOpen || daycareOfferOpen) return false;
   return true;
 }
 
@@ -1347,7 +1357,7 @@ void onSwipeV(int dir, int16_t startY) {
   if (pet.awaitingStarter()) return;  // bloqueado durante la eleccion de inicial
   if (wildPromptUntil && deadlineActive(millis(), wildPromptUntil)) return;
   if (wildPromptUntil) wildPromptUntil = 0;
-  if (gameMenuOpen || navOpen || shopOpen || gatherOpen || gatherJourneyOpen || gatherRewardsOpen || inventoryOpen || berriesOpen || daycareOpen || daycareOfferOpen) return;
+  if (gameMenuOpen || navOpen || shopOpen || gatherOpen || gatherJourneyOpen || gatherRewardsOpen || inventoryOpen || berriesOpen || cookOpen || daycareOpen || daycareOfferOpen) return;
   if (gameOpen || galleryOpen || kbOpen || sackOpen || battleOpen || pet.ceremony) return;
   if (clockOpen) { clockOpen = false; markUiDirty(); lockTouchBrief(); sfxPlay(SFX_TAP); return; }
   if (cardOpen) {
@@ -1405,7 +1415,7 @@ void onSwipe(int dir, int16_t startX, int16_t endX) {
   if (pet.awaitingStarter()) return;  // bloqueado durante la eleccion de inicial
   if (wildPromptUntil && deadlineActive(millis(), wildPromptUntil)) return;
   if (wildPromptUntil) wildPromptUntil = 0;
-  if (gameMenuOpen || navOpen || shopOpen || gatherOpen || gatherJourneyOpen || gatherRewardsOpen || berriesOpen || daycareOpen || daycareOfferOpen) return;
+  if (gameMenuOpen || navOpen || shopOpen || gatherOpen || gatherJourneyOpen || gatherRewardsOpen || berriesOpen || cookOpen || daycareOpen || daycareOfferOpen) return;
   if (gameOpen || kbOpen || clockOpen || battleOpen) return;
   if (profileOpen) {
     if (dir < 0 && startX >= 300 && profilePage < 3) {
@@ -1561,7 +1571,7 @@ void onTap(int16_t x, int16_t y) {
   if (pet.ceremony) return;  // durante la despedida no hay botones
   // Standby is exited by a tap; it must not accidentally trigger a main-screen button.
   if (pet.sleeping && !profileOpen && !cardOpen && !navOpen && !daycareOpen &&
-      !daycareOfferOpen && !gameMenuOpen && !shopOpen && !gatherOpen && !inventoryOpen && !berriesOpen) {
+      !daycareOfferOpen && !gameMenuOpen && !shopOpen && !gatherOpen && !inventoryOpen && !berriesOpen && !cookOpen) {
     pet.toggleLight();
     if (sleepScenePixels) { free(sleepScenePixels); sleepScenePixels = nullptr; }
     sleepSceneTried = false;
@@ -1694,6 +1704,38 @@ void onTap(int16_t x, int16_t y) {
       navDirty = true;
       markUiDirty();
       lockTouchBrief(); sfxPlay(SFX_TAP);
+    }
+    return;
+  }
+  if (cookOpen) {
+    if (selectedCookRecipe >= 0) {
+      if (y >= 338 && y < 382) {
+        bool ready = canCookRecipe(pet.ingredientCounts);
+        if (x >= (ready ? 100 : 171) && x < (ready ? 224 : 295)) {
+          selectedCookRecipe = -1; navDirty = true;
+          lockTouchBrief(); sfxPlay(SFX_TAP);
+        } else if (ready && x >= 244 && x < 368) {
+          uint8_t stat = COOK_RECIPES[selectedCookRecipe].condition;
+          uint8_t before = pet.contestCondition[stat];
+          if (pet.cookRecipe(selectedCookRecipe)) {
+            memset(berryFeedGains, 0, sizeof(berryFeedGains));
+            berryFeedGains[stat] = pet.contestCondition[stat] - before;
+            berryFeedMaxedMask = 0;
+            berryFeedFeedbackUntil = millis() + EAT_ANIM_MS;
+            closeCookPage(); markUiDirty();
+            lockTouchBrief(); sfxPlay(SFX_EAT);
+          } else { navDirty = true; lockTouchBrief(); sfxPlay(SFX_DENY); }
+        }
+      }
+    } else if (x >= 168 && x < 298 && y >= 405 && y < 445) {
+      closeCookPage(); navOpen = true; navDirty = true;
+      lockTouchBrief(); sfxPlay(SFX_TAP);
+    } else if (x >= 86 && x < 380 && y >= 84 && y < 84 + COOK_RECIPE_COUNT * 62) {
+      int tile = (y - 84) / 62;
+      if (tile < COOK_RECIPE_COUNT && (y - 84) % 62 < 57) {
+        selectedCookRecipe = tile; navDirty = true;
+        lockTouchBrief(); sfxPlay(SFX_MENU);
+      }
     }
     return;
   }
@@ -1847,6 +1889,10 @@ void onTap(int16_t x, int16_t y) {
           lockTouchBrief(); sfxPlay(SFX_MENU);
         } else if (index == 1) { // Play
           navOpen = false; gameMenuOpen = true; gameMenuDirty = true;
+          lockTouchBrief(); sfxPlay(SFX_MENU);
+        } else if (index == 2) { // Cook
+          navOpen = false; cookOpen = true; selectedCookRecipe = -1;
+          loadCookRecipeImages(); navDirty = true;
           lockTouchBrief(); sfxPlay(SFX_MENU);
         } else if (index == 5) { // Daycare
           navOpen = false;
@@ -2388,6 +2434,7 @@ void render() {
   if (gatherRewardsOpen) { drawGatherRewards(); return; }
   if (daycareOfferOpen) { drawDaycareOffer(); return; }
   if (daycareOpen) { drawDaycarePage(); return; }
+  if (cookOpen) { drawCookPage(); return; }
   if (berriesOpen) { drawBerriesPage(); return; }
   if (inventoryOpen) { drawInventoryPage(); return; }
   if (shopOpen) { drawShopPage(); return; }
@@ -2542,7 +2589,7 @@ void drawNavPage() {
   for (int i = 0; i < NAV_COUNT; i++) {
     int y = NAV_TOP + i * NAV_STEP - navScroll;
     if (y >= NAV_BOTTOM || y + NAV_TILE_H <= NAV_TOP) continue;
-    bool ready = (i != 2);
+    bool ready = true;
     gfx->fillRoundRect(88, y, 290, NAV_TILE_H, 14, ready ? UI_WHITE : UI_TRACK);
     gfx->drawRoundRect(88, y, 290, NAV_TILE_H, 14, UI_INK);
     gfx->setTextColor(UI_INK);
@@ -2599,6 +2646,101 @@ int inventoryMaxScroll() {
       : ownedIngredientIds(pet.ingredientCounts, ingredients);
   return berryMaxScroll(owned, INVENTORY_BOTTOM - INVENTORY_TOP,
                         INVENTORY_ROW_STEP, INVENTORY_TILE_H);
+}
+
+void loadCookRecipeImages() {
+  cookRecipeLoadedMask = 0;
+  if (!sdReady) return;
+  if (!cookRecipePixels)
+    cookRecipePixels = (uint16_t *)ps_malloc((size_t)COOK_RECIPE_COUNT * 48 * 48 * sizeof(uint16_t));
+  if (!cookRecipePixels) return;
+  for (uint8_t i = 0; i < COOK_RECIPE_COUNT; ++i) {
+    File file = SD_MMC.open(String("/") + COOK_RECIPES[i].file, FILE_READ);
+    if (!file) continue;
+    uint8_t header[8];
+    bool valid = file.size() == 8 + 48 * 48 * 2 &&
+                 file.read(header, sizeof(header)) == sizeof(header) &&
+                 memcmp(header, "TPCR\x30\x00\x30\x00", sizeof(header)) == 0;
+    if (valid && file.read((uint8_t *)(cookRecipePixels + (size_t)i * 48 * 48),
+                           48 * 48 * 2) == 48 * 48 * 2)
+      cookRecipeLoadedMask |= (1u << i);
+    file.close();
+  }
+}
+
+void closeCookPage() {
+  cookOpen = false;
+  selectedCookRecipe = -1;
+  if (cookRecipePixels) { free(cookRecipePixels); cookRecipePixels = nullptr; }
+  cookRecipeLoadedMask = 0;
+}
+
+void drawCookIcon(uint8_t recipe, int x, int y, uint8_t scale) {
+  if (!cookRecipePixels || !(cookRecipeLoadedMask & (1u << recipe))) return;
+  const uint16_t *pixels = cookRecipePixels + (size_t)recipe * 48 * 48;
+  if (scale == 1) {
+    gfx->draw16bitRGBBitmapWithTranColor(x, y, cookRecipePixels + (size_t)recipe * 48 * 48,
+                                         0, 48, 48);
+    return;
+  }
+  for (int row = 0; row < 48; ++row) for (int col = 0; col < 48;) {
+    uint16_t color = pixels[row * 48 + col];
+    if (!color) { ++col; continue; }
+    int start = col++;
+    while (col < 48 && pixels[row * 48 + col] == color) ++col;
+    gfx->fillRect(x + start * scale, y + row * scale, (col - start) * scale, scale, color);
+  }
+}
+
+void drawCookPage() {
+  navDirty = false;
+  gfx->fillScreen(UI_BG_DAY);
+  gfx->setTextColor(UI_INK); gfx->setTextSize(3);
+  const char *title = T(S_COOK);
+  gfx->setCursor(CX - (int)strlen(title) * 9, 35); gfx->print(title);
+  const StrId stats[5] = {S_COND_COOL, S_COND_BEAUTY, S_COND_CUTE,
+                          S_COND_SMART, S_COND_TOUGH};
+  for (uint8_t i = 0; i < COOK_RECIPE_COUNT; ++i) {
+    int y = 84 + i * 62;
+    gfx->fillRoundRect(86, y, 294, 57, 10, UI_WHITE);
+    gfx->drawRoundRect(86, y, 294, 57, 10, UI_INK);
+    drawCookIcon(i, 91, y + 3, 1);
+    gfx->setTextColor(UI_INK); gfx->setTextSize(2);
+    gfx->setCursor(145, y + 7); gfx->print(COOK_RECIPES[i].name);
+    gfx->setTextSize(1);
+    gfx->setCursor(145, y + 35);
+    gfx->printf("%s  +5 %s", COOK_RECIPES[i].flavor, T(stats[COOK_RECIPES[i].condition]));
+  }
+  drawProfileBackButton();
+  if (selectedCookRecipe >= 0) {
+    uint8_t recipe = (uint8_t)selectedCookRecipe;
+    gfx->fillRoundRect(74, 92, 318, 298, 16, UI_WHITE);
+    gfx->drawRoundRect(74, 92, 318, 298, 16, UI_INK);
+    gfx->setTextColor(UI_INK); gfx->setTextSize(2);
+    const char *name = COOK_RECIPES[recipe].name;
+    gfx->setCursor(CX - (int)strlen(name) * 6, 103); gfx->print(name);
+    drawCookIcon(recipe, 90, 140, 2);
+    gfx->setCursor(202, 172);
+    gfx->printf("+5 %s", T(stats[COOK_RECIPES[recipe].condition]));
+    gfx->setTextSize(1);
+    gfx->setCursor(202, 201); gfx->print(COOK_RECIPES[recipe].flavor);
+    gfx->setTextSize(2);
+    const uint8_t order[4] = {milk, apple, egg, cacao};
+    for (uint8_t j = 0; j < 4; ++j) {
+      int x = j % 2 ? 246 : 100, y = j / 2 ? 290 : 252;
+      gfx->setCursor(x, y);
+      gfx->printf("%s %u/1", INGREDIENT_NAMES[order[j]], pet.ingredientCounts[order[j]]);
+    }
+    bool ready = canCookRecipe(pet.ingredientCounts);
+    int backX = ready ? 100 : 171;
+    gfx->fillRoundRect(backX, 338, 124, 44, 9, UI_BG_DAY);
+    gfx->setCursor(backX + 33, 350); gfx->print(T(S_PROFILE_BACK));
+    if (ready) {
+      gfx->fillRoundRect(244, 338, 124, 44, 9, UI_BAR_OK);
+      gfx->setCursor(276, 350); gfx->print(T(S_COOK));
+    }
+  }
+  flushStampedFrame();
 }
 
 void drawBerriesPage() {
@@ -4283,7 +4425,7 @@ void scheduleNextWild(uint32_t now) {
 
 bool mainScreenReadyForWild() {
   if (screenOff || pet.awaitingStarter() || pet.isEgg() || pet.sleeping || pet.ceremony) return false;
-  if (battleOpen || gameOpen || gameMenuOpen || navOpen || shopOpen || gatherOpen || gatherJourneyOpen || gatherRewardsOpen || berriesOpen || daycareOpen || daycareOfferOpen || profileOpen || sackOpen || cardOpen || galleryOpen || kbOpen || clockOpen || helpOpen) return false;
+  if (battleOpen || gameOpen || gameMenuOpen || navOpen || shopOpen || gatherOpen || gatherJourneyOpen || gatherRewardsOpen || berriesOpen || cookOpen || daycareOpen || daycareOfferOpen || profileOpen || sackOpen || cardOpen || galleryOpen || kbOpen || clockOpen || helpOpen) return false;
   if (feedMenuUntil || confirmUntil || choiceKind || bathUntil || petEventUntil) return false;
   if (pet.evolving() || pet.wantEvolveButton() || pet.canRunawayNow() || pet.wantFarewellButton()) return false;
   return true;
@@ -4323,7 +4465,7 @@ void scheduleNextPetEvent(uint32_t now) {
 
 bool mainScreenReadyForPetEvent() {
   if (screenOff || pet.awaitingStarter() || pet.isEgg() || pet.sleeping || pet.ceremony) return false;
-  if (battleOpen || gameOpen || gameMenuOpen || navOpen || shopOpen || gatherOpen || gatherJourneyOpen || gatherRewardsOpen || berriesOpen || daycareOpen || daycareOfferOpen || profileOpen || sackOpen || cardOpen || galleryOpen || kbOpen || clockOpen || helpOpen) return false;
+  if (battleOpen || gameOpen || gameMenuOpen || navOpen || shopOpen || gatherOpen || gatherJourneyOpen || gatherRewardsOpen || berriesOpen || cookOpen || daycareOpen || daycareOfferOpen || profileOpen || sackOpen || cardOpen || galleryOpen || kbOpen || clockOpen || helpOpen) return false;
   if (feedMenuUntil || confirmUntil || choiceKind || bathUntil || wildPromptUntil) return false;
   if (pet.evolving() || pet.wantEvolveButton() || pet.canRunawayNow() || pet.wantFarewellButton()) return false;
   return true;
@@ -4373,7 +4515,7 @@ void acceptPetEvent() {
 
 bool mainScreenReadyForShake() {
   if (screenOff || pet.awaitingStarter() || pet.isEgg() || pet.sleeping || pet.ceremony) return false;
-  if (battleOpen || gameOpen || gameMenuOpen || navOpen || shopOpen || gatherOpen || gatherJourneyOpen || gatherRewardsOpen || berriesOpen || daycareOpen || daycareOfferOpen || profileOpen || sackOpen || galleryOpen || kbOpen || clockOpen || helpOpen) return false;
+  if (battleOpen || gameOpen || gameMenuOpen || navOpen || shopOpen || gatherOpen || gatherJourneyOpen || gatherRewardsOpen || berriesOpen || cookOpen || daycareOpen || daycareOfferOpen || profileOpen || sackOpen || galleryOpen || kbOpen || clockOpen || helpOpen) return false;
   if (feedMenuUntil || confirmUntil || choiceKind || bathUntil) return false;
   if (pet.evolving()) return false;
   return true;
@@ -4385,7 +4527,7 @@ void maybeOfferMorning(uint32_t now) {
     return;
   }
   if (screenOff || pet.awaitingStarter() || pet.ceremony) return;
-  if (battleOpen || gameOpen || gameMenuOpen || navOpen || shopOpen || gatherOpen || gatherJourneyOpen || gatherRewardsOpen || berriesOpen || daycareOpen || daycareOfferOpen || profileOpen || sackOpen || cardOpen || galleryOpen || kbOpen || clockOpen || helpOpen) return;
+  if (battleOpen || gameOpen || gameMenuOpen || navOpen || shopOpen || gatherOpen || gatherJourneyOpen || gatherRewardsOpen || berriesOpen || cookOpen || daycareOpen || daycareOfferOpen || profileOpen || sackOpen || cardOpen || galleryOpen || kbOpen || clockOpen || helpOpen) return;
   if (feedMenuUntil || confirmUntil || choiceKind || bathUntil || wildPromptUntil || petEventUntil) return;
   if (currentDayPhase() != 0) return;
   if (!pet.takeMorningGreeting()) return;

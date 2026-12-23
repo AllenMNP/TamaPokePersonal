@@ -4,6 +4,7 @@
 #include "dayphase.h"
 #include "daycare_policy.h"
 #include "berry_flavors.h"
+#include "cook_recipes.h"
 
 namespace {
 constexpr uint32_t BACKUP_MAGIC = 0x314B4254UL; // TBK1
@@ -1777,6 +1778,26 @@ void Pet::retrieveDaycare(uint32_t nowEpoch) {
   save();
   prefs.putUInt("dcend", 0);
   daycareEndEpoch = 0;
+}
+
+bool Pet::cookRecipe(uint8_t recipe) {
+  if (recipe >= COOK_RECIPE_COUNT || isEgg() || sleeping || ceremony != CER_NONE ||
+      !canCookRecipe(ingredientCounts)) return false;
+  // Consume all four ingredients in the existing atomic ShopData NVS blob;
+  // leave coins untouched. Never award stats if the inventory write fails.
+  ShopData stock = {coins, {}};
+  memcpy(stock.counts, ingredientCounts, sizeof(ingredientCounts));
+  for (uint8_t i = 0; i < INGREDIENT_COUNT; ++i) --stock.counts[i];
+  if (prefs.putBytes("shopdata", &stock, sizeof(stock)) != sizeof(stock)) return false;
+  memcpy(ingredientCounts, stock.counts, sizeof(ingredientCounts));
+  uint8_t &condition = contestCondition[COOK_RECIPES[recipe].condition];
+  condition = condition > 255 - COOK_CONDITION_GAIN ? 255 : condition + COOK_CONDITION_GAIN;
+  fullness = clamp100(fullness + 35);
+  eatUntil = millis() + EAT_ANIM_MS;
+  registerCare();
+  noteDailyGoal(DAILY_GOAL_CARE, 1);
+  save();
+  return true;
 }
 
 bool Pet::buyIngredient(uint8_t id, uint16_t quantity) {
