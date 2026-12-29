@@ -70,8 +70,8 @@ the cadence filter confirms real rhythmic steps. Single bumps are rejected.
 
 - Tap the Pokémon: pet it and play its synthetic chirp in the full sound mode.
 - Swipe left from the right side: Pokémon Profile → Medals → Battle. Swipe up/down on Medals to scroll the eight badges (the badge set matches the Pokémon's generation). Swipe right to step back; tap BACK to return to the main screen. Tap the name on Profile to rename.
-- Swipe right from the left side: drag the navigation list to see Inventory, Play, Cook, Shop and Gather. Play opens the minigame menu; Shop previews a full-screen Mart scene with the partner's looping idle sprite and Egg, Apple, Milk and Cacao ingredient icons in a 2×2 grid. Tap one to choose a quantity and buy it for $1 each; purchases deduct coins and persist ingredient counts in Inventory. Each pet starts with $0; its balance appears beside Level and Age on the swipe Profile page and resets to $0 when a new pet begins. Ingredients stay in the trainer inventory. Earning coins is not implemented yet. The local-test firmware supports `SHOPCOINS n` over Serial to add up to 9,999 coins for hardware testing; this command is absent from public builds. Gather cycles between seven island previews (Grasslands, Beach, Canyon, City, Lake, Snow and Mountain) using left/right arrows. Beach offers Pamtre/Oran/Pecha; Canyon Chesto/Lum/Yache; City Grepa/Bluk/Belue; Lake Durin/Mago/Cheri; Snow Rawst/Persim/Wiki; Mountain Leppa/Figy/Sitrus. Grasslands draws three distinct random berries. The icons load from named RGB565 files on microSD. GATHER starts a roughly 20-second animation: walk in, hop, walk left and hop, walk right past center and hop, then walk out, then a single-panel 3×3 berry reward preview. One berry is guaranteed; each of eight additional rolls has an independent 50% chance for a random eligible berry, packed into the next free grid position. Gathered berries are saved in the vertically scrolling Berries inventory page; purchased ingredients appear only on the separate Ingredients page. Swipe left starting on the right side to view Ingredients, or right starting on the left side to return to Berries; dots show the current category. Cook is coming soon.
-- Berry and Shop ingredient icons come from [Serebii's Pokémon Sleep ingredients page](https://www.serebii.net/pokemonsleep/ingredients.shtml). Generate the SD files with `uv run --no-project --with pillow python tools/make_berry_sd.py --download` and `uv run --no-project --with pillow python tools/make_shop_ingredients.py --download` (omit `--download` after the first run). To send only the four Shop icons without resending sprites or berries, run `uv run --no-project --with pyserial python tools/send_misc_sprites.py --port /dev/cu.usbmodem2101 --ingredients-only`. Use `--berries-only` for berries, or omit both flags to send sprites, berries and ingredients. The Shop reads the ingredient files from SD root when opened; missing files show `?`. Check image redistribution rights before publishing these assets.
+- Swipe right from the left side: drag the navigation list to see Inventory, Play, Cook, Shop and Gather. Play opens the minigame menu; Shop previews a full-screen Mart scene with the partner's looping idle sprite and six distinct random ingredients from a 20-item Pokémon Sleep catalog in a picture-only 3×2 grid. Tapping a picture shows its full name in the purchase dialog. The offers refresh when you re-enter Shop. Tap one to choose a quantity and buy it for $1 each; purchases deduct coins and persist ingredient counts in Inventory. Each pet starts with $0; its balance appears beside Level and Age on the swipe Profile page and resets to $0 when a new pet begins. Ingredients stay in the trainer inventory. Earning coins is not implemented yet. The local-test firmware supports `SHOPCOINS n` over Serial to add up to 9,999 coins for hardware testing; this command is absent from public builds. Gather cycles between seven island previews (Grasslands, Beach, Canyon, City, Lake, Snow and Mountain) using left/right arrows. Beach offers Pamtre/Oran/Pecha; Canyon Chesto/Lum/Yache; City Grepa/Bluk/Belue; Lake Durin/Mago/Cheri; Snow Rawst/Persim/Wiki; Mountain Leppa/Figy/Sitrus. Grasslands draws three distinct random berries. The icons load from named RGB565 files on microSD. GATHER starts a roughly 20-second animation: walk in, hop, walk left and hop, walk right past center and hop, then walk out, then a single-panel 3×3 berry reward preview. One berry is guaranteed; each of eight additional rolls has an independent 50% chance for a random eligible berry, packed into the next free grid position. Gathered berries are saved in the vertically scrolling Berries inventory page; purchased ingredients appear only on the separate Ingredients page. Swipe left starting on the right side to view Ingredients, or right starting on the left side to return to Berries; dots show the current category. Cook offers 40 dishes across five swipeable, scrollable categories (Cool/Spicy, Tough/Sour, Beauty/Dry, Smart/Bitter, Cute/Sweet). See the local-only image transfer instructions in [tools/assets/README.md](tools/assets/README.md).
+- Berry and Shop ingredient icons come from [Serebii's Pokémon Sleep ingredients page](https://www.serebii.net/pokemonsleep/ingredients.shtml). Generate the SD files with `uv run --no-project --with pillow python tools/make_berry_sd.py --download` and `uv run --no-project --with pillow python tools/make_shop_ingredients.py --download` (omit `--download` after the first run). To send only the 20 Shop icons without resending sprites or berries, run `uv run --no-project --with pyserial python tools/send_misc_sprites.py --port /dev/cu.usbmodem2101 --ingredients-only`. Use `--berries-only` for berries, or omit both flags to send sprites, berries and ingredients. The Shop reads the ingredient files from SD root when opened; missing files show `?`. Check image redistribution rights before publishing these assets.
 - Tap the Pokéball button: Pokédex/gallery.
 - Swipe up: Profile, Personality, Daily, Box, Battle, Medals, Progress,
   Expedition and Steps/Trail cards.
@@ -130,6 +130,27 @@ python3 -m http.server 8000 --directory web
 - `http://127.0.0.1:8000/release-gen3.html` — local release reference page
 
 Never enable **Erase device** for an update whose save should be retained.
+
+### Local cooking hardware test
+
+Compile the current sketch into `build/` from the repository root before
+uploading. The build uses the local debug profile; it does not change the web
+installer or publish anything:
+
+```bash
+FQBN="esp32:esp32:esp32s3:CDCOnBoot=cdc,FlashSize=16M,PSRAM=opi,PartitionScheme=app3M_fat9M_16MB"
+arduino-cli compile --fqbn "$FQBN" \
+  --build-property compiler.cpp.extra_flags=-DTAMAPOKE_LOCAL_TEST \
+  --build-path "$PWD/build" .
+arduino-cli upload -p /dev/cu.usbmodem2101 \
+  --fqbn "$FQBN" --input-dir "$PWD/build" .
+```
+
+Do **not** add `--erase-all`: the save lives in NVS. The upload only flashes
+firmware; for cooking pictures, separately send the 40 local-only SD icons
+using [the cooking asset workflow](tools/assets/README.md). Recipes function
+without pictures if the SD images have not been sent. Keep the device connected
+and the microSD inserted for the image transfer.
 
 ### Sprite pipeline
 

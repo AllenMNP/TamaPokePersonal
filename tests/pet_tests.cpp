@@ -1321,7 +1321,21 @@ static void testExpeditionWalkingBonus() {
 
   // Public 1.36.1 snapshot had no Hoenn fields and no appended walking fields.
   uint8_t bytes[Pet::BACKUP_MAX_BYTES];size_t n=p.exportBackup(bytes,sizeof(bytes));
-  // Strip the v3 wallet/inventory trailer to construct a v2 snapshot.
+  // Reconstruct the old four-ingredient v3 trailer and verify coins don't
+  // become a fifth ingredient when restoring it.
+  const size_t v3Size = n - (INGREDIENT_COUNT - LEGACY_INGREDIENT_COUNT) * sizeof(uint16_t);
+  std::vector<uint8_t> v3(bytes, bytes + v3Size);
+  memcpy(v3.data() + v3Size - 2, bytes + n - 2, 2);
+  v3[4] = 3; v3[5] = 0; v3[6] = v3Size & 255; v3[7] = v3Size >> 8;
+  memset(v3.data() + 8, 0, 4); uint32_t v3Hash = 2166136261UL;
+  for (uint8_t b : v3) v3Hash = (v3Hash ^ b) * 16777619UL;
+  memcpy(v3.data() + 8, &v3Hash, 4);
+  Pet v3Restored;
+  EXPECT_TRUE(v3Restored.importBackup(v3.data(), v3.size()));
+  EXPECT_EQ(v3Restored.coins, p.coins);
+  EXPECT_EQ(v3Restored.ingredientCounts[egg], p.ingredientCounts[egg]);
+  EXPECT_EQ(v3Restored.ingredientCounts[large_leek], 0);
+  // Strip the wallet/inventory trailer to construct a v2 snapshot.
   const size_t v2Size = n - (BERRY_COUNT + INGREDIENT_COUNT + 1) * sizeof(uint16_t);
   std::vector<uint8_t> v2(bytes, bytes + v2Size);
   v2[4]=2; v2[5]=0; v2[6]=v2.size()&255; v2[7]=v2.size()>>8;
@@ -1345,7 +1359,7 @@ static void testExpeditionWalkingBonus() {
   late.applyWalk(250,1899);late.itemCounts[EXP_ITEM_ENERGY]=EXP_ITEM_MAX;late.energy=95;
   EXPECT_TRUE(late.claimExpedition(1900)!=EXP_ITEM_NONE);EXPECT_EQ(late.energy,100);
   // A newer/unknown backup version is rejected even with a correct checksum.
-  n=p.exportBackup(bytes,sizeof(bytes)); bytes[4]=4; bytes[5]=0;
+  n=p.exportBackup(bytes,sizeof(bytes)); bytes[4]=5; bytes[5]=0;
   memset(bytes+8,0,4); hash=2166136261UL;
   for(size_t i=0;i<n;++i) hash=(hash^bytes[i])*16777619UL;
   memcpy(bytes+8,&hash,4);
@@ -1368,21 +1382,19 @@ static void testCookRecipes() {
   pet.eggTap(); pet.eggTap(); pet.eggTap();
   EXPECT_TRUE(!pet.cookRecipe(0));
   EXPECT_TRUE(!pet.cookRecipe(COOK_RECIPE_COUNT));
-  for (uint8_t i = 0; i < INGREDIENT_COUNT; ++i) pet.ingredientCounts[i] = 2;
+  for (uint8_t i = 0; i < INGREDIENT_COUNT; ++i) pet.ingredientCounts[i] = COOK_RECIPE_COUNT;
   pet.fullness = 10;
-  const uint8_t expected[COOK_RECIPE_COUNT] = {0, 4, 1, 3, 2};
+  const uint8_t expected[5] = {0, 4, 1, 3, 2};
   for (uint8_t recipe = 0; recipe < COOK_RECIPE_COUNT; ++recipe) {
-    if (recipe >= 2) pet.ingredientCounts[egg]++;
-    if (recipe >= 2) pet.ingredientCounts[apple]++;
-    if (recipe >= 2) pet.ingredientCounts[milk]++;
-    if (recipe >= 2) pet.ingredientCounts[cacao]++;
     EXPECT_TRUE(pet.cookRecipe(recipe));
-    EXPECT_EQ(pet.contestCondition[expected[recipe]], 5);
+    EXPECT_EQ(pet.contestCondition[expected[recipe / COOK_RECIPES_PER_CATEGORY]],
+              (recipe % COOK_RECIPES_PER_CATEGORY + 1) * 5);
     EXPECT_TRUE(pet.eating());
   }
   EXPECT_EQ(pet.berryConditionGains[0], 0);
   EXPECT_EQ(pet.ingredientCounts[milk], 0);
   EXPECT_TRUE(!pet.cookRecipe(0));
+  pet.ingredientCounts[large_leek] = 7;
   pet.ingredientCounts[egg] = pet.ingredientCounts[apple] =
       pet.ingredientCounts[milk] = pet.ingredientCounts[cacao] = 1;
   pet.contestCondition[0] = 253;
@@ -1392,6 +1404,7 @@ static void testCookRecipes() {
   pet.begin();
   EXPECT_EQ(pet.contestCondition[0], 255);
   EXPECT_EQ(pet.ingredientCounts[milk], 0);
+  EXPECT_EQ(pet.ingredientCounts[large_leek], 7);
 }
 
 static void testOwnedBerryFeeding() {
@@ -1545,6 +1558,7 @@ static void testShopPurchaseAndBackup() {
   pet.addTestCoins(9999);
   EXPECT_EQ(pet.coins, SHOP_MAX_COINS);
 #endif
+  pet.ingredientCounts[large_leek] = 6;
   pet.berryCounts[oran] = 4;
   uint8_t backup[Pet::BACKUP_MAX_BYTES] = {};
   size_t n = pet.exportBackup(backup, sizeof(backup));
@@ -1554,10 +1568,33 @@ static void testShopPurchaseAndBackup() {
   EXPECT_EQ(restored.ingredientCounts[apple], pet.ingredientCounts[apple]);
   EXPECT_EQ(restored.coins, pet.coins);
   EXPECT_EQ(restored.ingredientCounts[cacao], pet.ingredientCounts[cacao]);
+  EXPECT_EQ(restored.ingredientCounts[large_leek], 6);
+  // Simulate a v3 backup: four counts, then coins (not a fifth ingredient).
+  const size_t oldSize = n - (INGREDIENT_COUNT - LEGACY_INGREDIENT_COUNT) * sizeof(uint16_t);
+  std::vector<uint8_t> old(backup, backup + oldSize);
+  memcpy(old.data() + oldSize - 2, backup + n - 2, 2);
+  old[4] = 3; old[5] = 0; old[6] = oldSize & 255; old[7] = oldSize >> 8;
+  memset(old.data() + 8, 0, 4);
+  uint32_t checksum = 2166136261UL;
+  for (uint8_t byte : old) checksum = (checksum ^ byte) * 16777619UL;
+  memcpy(old.data() + 8, &checksum, 4);
+  Pet migrated;
+  EXPECT_TRUE(migrated.importBackup(old.data(), old.size()));
+  EXPECT_EQ(migrated.coins, pet.coins);
+  EXPECT_EQ(migrated.ingredientCounts[apple], pet.ingredientCounts[apple]);
+  EXPECT_EQ(migrated.ingredientCounts[large_leek], 0);
+#ifdef TAMAPOKE_LOCAL_TEST
+  restored.addTestCoins(3);
+  EXPECT_TRUE(restored.buyIngredient(large_leek, 2));
+  EXPECT_EQ(restored.ingredientCounts[large_leek], 8);
+  EXPECT_EQ(restored.coins, pet.coins + 1);
+  restored.importBackup(backup, n);
+#endif
   restored.ingredientCounts[apple] = 0;
   restored.coins = 0;
   restored.begin();
   EXPECT_EQ(restored.ingredientCounts[apple], pet.ingredientCounts[apple]);
+  EXPECT_EQ(restored.ingredientCounts[large_leek], 6);
   EXPECT_EQ(restored.coins, pet.coins);
   EXPECT_TRUE(!restored.importBackup(backup, n - 1));
   pet.ingredientCounts[egg] = UINT16_MAX;

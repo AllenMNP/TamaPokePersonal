@@ -13,7 +13,8 @@ This project is not affiliated with or endorsed by any of those companies.
 |---|---|---|
 | **All sprites** (idle, walk, sleep, eat, hurt, attack…) | [PMD Sprite Collaboration (PMDCollab/SpriteCollab)](https://github.com/PMDCollab/SpriteCollab) | Mystery-Dungeon-style animated sprites used everywhere: main screen, stat card, minigame, and the Pokédex grid + detail view |
 | **Pokémon data #1–386** | [PokéAPI](https://pokeapi.co) | Base HP/ATK/DEF/SPD, types and localized species names used by the generated Dex |
-| **Cook offering images (local preview only)** | [Pokémon Café ReMix Offerings](https://pokemon-cafe-remix.fandom.com/wiki/Offerings); game art © Nintendo / Creatures / GAME FREAK / The Pokémon Company | Five SD recipe icons. Do not redistribute without permission. |
+| **Shop ingredient images (local source and SD icons)** | [Serebii Pokémon Sleep ingredient list](https://www.serebii.net/pokemonsleep/ingredients.shtml); game art © Nintendo / Creatures / GAME FREAK / The Pokémon Company | Twenty source PNGs and 48×48 SD icons, stored in this repository for personal use. Redistribution rights remain with the owners. |
+| **Cook dish images (local preview only)** | [Bulbapedia Pokémon Sleep cooking list](https://bulbapedia.bulbagarden.net/wiki/Cooking_(Sleep)); game art © Nintendo / Creatures / GAME FREAK / The Pokémon Company | Forty locally packed SD recipe icons. Do not redistribute without permission. |
 
 The **SpriteCollab** sprites are the work of its community of artists under their
 own terms (Creative Commons Attribution-NonCommercial 4.0). Per-species/per-author

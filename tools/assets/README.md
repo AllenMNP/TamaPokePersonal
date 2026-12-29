@@ -51,20 +51,50 @@ The default scenes transfer includes Sleep alongside Daycare and the six
 landscapes. The partner's animated Sleep sprite is drawn over the sleeper's
 belly; the reference screenshot is only a placement guide.
 
-## Cook recipe icons (local preview)
+## Shop ingredient icons
 
-Five offering images are fetched from the [Pokémon Café ReMix offerings
-list](https://pokemon-cafe-remix.fandom.com/wiki/Offerings) and packed as
-48×48 transparent RGB565 SD icons. They belong to their respective rights
-holders; **do not publish or distribute these assets without permission**.
+The 20 Pokémon Sleep ingredient source PNGs from [Serebii's ingredient
+list](https://www.serebii.net/pokemonsleep/ingredients.shtml) are stored in
+`tools/assets/ingredients/`. Their 48×48 TPIN RGB565 microSD files are stored
+in `tools/sdcard/ingredients/`, including the original Egg, Apple, Milk and
+Cacao. The first four inventory IDs remain unchanged; the other 16 extend the
+catalog. Shop samples six distinct ingredients on each entry in a picture-only
+3×2 grid; the purchase dialog shows the selected ingredient's name. The existing
+four-ingredient cooking cost is unchanged for now.
 
 ```bash
+uv run --no-project --with pillow python tools/make_shop_ingredients.py
+.venv/bin/python tools/send_misc_sprites.py --port /dev/cu.usbmodem2101 --ingredients-only
+```
+
+The PNGs and packed images are kept in the local repository as requested; game
+art still belongs to its respective owners. Check redistribution rights before
+making this repository public. `arduino-cli upload` does not copy SD assets.
+
+## Cook recipe icons (local preview)
+
+Forty dish images come from [Bulbapedia's Pokémon Sleep cooking
+list](https://bulbapedia.bulbagarden.net/wiki/Cooking_(Sleep)) and are packed as
+96×96 transparent RGB565 SD icons. The five swipeable categories (eight dishes
+each) are Cool/Spicy, Tough/Sour, Beauty/Dry, Smart/Bitter and Cute/Sweet.
+All dishes currently use the same Milk + Apple + Egg + Cacao ingredient cost;
+cooking grants +5 in the category's contest condition. The icons belong to
+their respective rights holders: **keep the downloaded and packed images local;
+do not publish or distribute them without permission**.
+
+```bash
+# Download source art once, then pack the icons (requires Pillow):
+python3 tools/make_cook_recipes.py --download
 uv run --no-project --with pillow python tools/make_cook_recipes.py
+# After flashing the firmware, send all 40 icons to the microSD via USB:
 .venv/bin/python tools/send_cook_recipes.py --port /dev/cu.usbmodem2101
 ```
 
-The firmware reads `cook-{lilligant,pachirisu,brionne,teddiursa,litwick}.rgb565`
-from SD root. They are not part of the landscape `send_scenes.py` flow.
+The firmware reads `cook-<dish>.rgb565` from the microSD root, not from its
+flash image. `arduino-cli upload` updates **firmware only**; without the SD
+transfer, recipes still work but their pictures are blank. To update a single
+icon, pass `--only <dish-key>` to both the packer and sender. These icons are
+not part of the landscape `send_scenes.py` flow.
 
 ## Binary formats
 

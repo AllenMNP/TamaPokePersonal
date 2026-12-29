@@ -26,7 +26,8 @@ SDCARD = Path(__file__).resolve().parent / "sdcard"
 MONS = SDCARD / "mons"
 BERRIES = SDCARD / "berries"
 INGREDIENTS = SDCARD / "ingredients"
-INGREDIENT_NAMES = ("fancyegg", "fancyapple", "moomoomilk", "soothingcacao")
+# Keep the default/--ingredients-only transfer in sync with the packer.
+from make_shop_ingredients import NAMES as INGREDIENT_NAMES
 BERRY_NAMES = ("belue", "bluk", "cheri", "chesto", "durin", "figy", "grepa",
                "leppa", "lum", "mago", "oran", "pamtre", "pecha", "persim",
                "rawst", "sitrus", "wiki", "yache", "verybigmago")
@@ -130,7 +131,7 @@ def main(argv=None):
     only.add_argument("--berries-only", action="store_true",
                       help="send only the 19 berry icons")
     only.add_argument("--ingredients-only", action="store_true",
-                      help="send only the four Shop ingredient icons")
+                      help="send only the 20 Shop ingredient icons")
     only.add_argument("--sprites-only", action="store_true",
                       help="send only Pokémon sprites, including backward walking")
     args = parser.parse_args(argv)

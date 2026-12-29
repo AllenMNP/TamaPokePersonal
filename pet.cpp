@@ -8,10 +8,12 @@
 
 namespace {
 constexpr uint32_t BACKUP_MAGIC = 0x314B4254UL; // TBK1
-constexpr uint16_t BACKUP_VERSION = 3;
+constexpr uint16_t BACKUP_VERSION = 4;
+struct LegacyShopData { uint16_t coins; uint16_t counts[LEGACY_INGREDIENT_COUNT]; };
 struct ShopData { uint16_t coins; uint16_t counts[INGREDIENT_COUNT]; };
 struct __attribute__((packed)) ConditionData { int16_t species; uint8_t values[5]; };
 static_assert(sizeof(ShopData) == 2 + 2 * INGREDIENT_COUNT, "shop data must be packed");
+static_assert(sizeof(LegacyShopData) == 2 + 2 * LEGACY_INGREDIENT_COUNT, "legacy shop data must be packed");
 struct __attribute__((packed)) PetBackup {
   uint32_t magic; uint16_t version, length; uint32_t checksum;
   uint8_t fullness, joy, energy, hygiene, poops, weight, geneAtk, geneDef, geneSpe, trAtk, trDef, trSpe;
@@ -27,6 +29,8 @@ struct __attribute__((packed)) PetBackup {
   uint16_t berryCounts[BERRY_COUNT], ingredientCounts[INGREDIENT_COUNT], coins;
 };
 static_assert(sizeof(PetBackup) <= Pet::BACKUP_MAX_BYTES, "backup buffer too small");
+constexpr size_t BACKUP_V3_BYTES = offsetof(PetBackup, ingredientCounts) +
+                                   (LEGACY_INGREDIENT_COUNT + 1) * sizeof(uint16_t);
 uint32_t backupChecksum(const uint8_t *data, size_t length) { uint32_t v=2166136261UL; for(size_t i=0;i<length;i++) v=(v^data[i])*16777619UL; return v; }
 }
 
@@ -69,8 +73,13 @@ void Pet::begin() {
     coins = shop.coins <= SHOP_MAX_COINS ? shop.coins : 0;
     memcpy(ingredientCounts, shop.counts, sizeof(ingredientCounts));
   } else {
-    coins = 0;
+    LegacyShopData legacy = {};
     memset(ingredientCounts, 0, sizeof(ingredientCounts));
+    if (prefs.getBytesLength("shopdata") == sizeof(legacy) &&
+        prefs.getBytes("shopdata", &legacy, sizeof(legacy)) == sizeof(legacy)) {
+      coins = legacy.coins <= SHOP_MAX_COINS ? legacy.coins : 0;
+      memcpy(ingredientCounts, legacy.counts, sizeof(legacy.counts));
+    } else coins = 0;
   }
   daycareEndEpoch = prefs.getUInt("dcend", 0);
   bool hadSave = prefs.getBool("init", false);
@@ -360,12 +369,14 @@ size_t Pet::exportBackup(uint8_t *out, size_t capacity) const {
 bool Pet::importBackup(const uint8_t *data, size_t length) {
   constexpr size_t v2Size = offsetof(PetBackup, berryCounts);
   constexpr size_t oldSize = v2Size - 4;
-  if (!data || (length != sizeof(PetBackup) && length != v2Size && length != oldSize && length != oldSize - 2)) return false;
+  if (!data || (length != sizeof(PetBackup) && length != BACKUP_V3_BYTES &&
+                length != v2Size && length != oldSize && length != oldSize - 2)) return false;
   uint8_t raw[sizeof(PetBackup)] = {}; memcpy(raw, data, length);
   uint32_t sum; memcpy(&sum, raw + 8, 4); memset(raw + 8, 0, 4);
   uint16_t version, storedLength; memcpy(&version, raw + 4, 2); memcpy(&storedLength, raw + 6, 2);
   if (storedLength != length || sum != backupChecksum(raw, length) ||
-      (version == 3 ? length != sizeof(PetBackup) :
+      (version == 4 ? length != sizeof(PetBackup) :
+       version == 3 ? length != BACKUP_V3_BYTES :
        version == 2 ? length != v2Size : version != 1 || (length != oldSize && length != oldSize - 2))) return false;
   PetBackup b = {};
   if (length == oldSize - 2) {
@@ -373,6 +384,12 @@ bool Pet::importBackup(const uint8_t *data, size_t length) {
     memcpy(&b, raw, split);
     memcpy(reinterpret_cast<uint8_t*>(&b) + split + 2, raw + split, length - split);
     b.expeditionSite = EXP_SITE_NONE;
+  } else if (version == 3) {
+    // The v3 trailer had only four ingredient counts. Its coins followed them;
+    // do not interpret that last value as a fifth ingredient.
+    memcpy(&b, raw, offsetof(PetBackup, ingredientCounts) +
+                    LEGACY_INGREDIENT_COUNT * sizeof(uint16_t));
+    memcpy(&b.coins, raw + BACKUP_V3_BYTES - sizeof(uint16_t), sizeof(b.coins));
   } else memcpy(&b, raw, length);
   if (version == 1) { b.expeditionMinutes=0; b.expeditionSteps=0; b.expeditionBonusItem=EXP_ITEM_NONE; }
   if (version < 3) {
@@ -1787,7 +1804,8 @@ bool Pet::cookRecipe(uint8_t recipe) {
   // leave coins untouched. Never award stats if the inventory write fails.
   ShopData stock = {coins, {}};
   memcpy(stock.counts, ingredientCounts, sizeof(ingredientCounts));
-  for (uint8_t i = 0; i < INGREDIENT_COUNT; ++i) --stock.counts[i];
+  --stock.counts[milk]; --stock.counts[apple];
+  --stock.counts[egg]; --stock.counts[cacao];
   if (prefs.putBytes("shopdata", &stock, sizeof(stock)) != sizeof(stock)) return false;
   memcpy(ingredientCounts, stock.counts, sizeof(ingredientCounts));
   uint8_t &condition = contestCondition[COOK_RECIPES[recipe].condition];

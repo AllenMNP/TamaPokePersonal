@@ -6,9 +6,10 @@ BATTLE_TEST_OBJS = build/battle_tests.o build/battle.o
 
 .PHONY: test web-test clean
 
-test: build/pet_tests build/battle_tests build/guess_tests build/rps_tests build/rps_sprite_tests build/recall_tests build/gather_tests build/inventory_list_tests build/daycare_visit_tests build/daycare_spacing_tests build/rest_standby_tests build/condition_chart_tests build/berry_flavors_tests build/cook_recipes_tests web-test
+test: build/pet_tests build/battle_tests build/guess_tests build/rps_tests build/rps_sprite_tests build/recall_tests build/gather_tests build/inventory_list_tests build/daycare_visit_tests build/daycare_spacing_tests build/rest_standby_tests build/condition_chart_tests build/berry_flavors_tests build/cook_recipes_tests build/cook_grid_tests build/shop_selection_tests web-test
 	python3 pmd_walk_tests.py
 	python3 daycare_sprite_tests.py
+	python3 misc_transfer_tests.py
 	./build/pet_tests
 	./build/battle_tests
 	./build/guess_tests
@@ -23,6 +24,8 @@ test: build/pet_tests build/battle_tests build/guess_tests build/rps_tests build
 	./build/condition_chart_tests
 	./build/berry_flavors_tests
 	./build/cook_recipes_tests
+	./build/cook_grid_tests
+	./build/shop_selection_tests
 
 web-test:
 	node web_serial_tests.mjs
@@ -92,6 +95,12 @@ build/berry_flavors_tests: berry_flavors_tests.cpp ../berry_flavors.h ../berry_c
 
 build/cook_recipes_tests: cook_recipes_tests.cpp ../cook_recipes.h ../ingredient_catalog.h | build
 	$(CXX) $(CXXFLAGS) cook_recipes_tests.cpp -o $@
+
+build/cook_grid_tests: cook_grid_tests.cpp ../cook_grid.h ../cook_recipes.h | build
+	$(CXX) $(CXXFLAGS) cook_grid_tests.cpp -o $@
+
+build/shop_selection_tests: shop_selection_tests.cpp ../shop_selection.h ../ingredient_catalog.h | build
+	$(CXX) $(CXXFLAGS) shop_selection_tests.cpp -o $@
 
 clean:
 	rm -rf build

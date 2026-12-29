@@ -26,7 +26,9 @@
 #include "berry_catalog.h"
 #include "berry_flavors.h"
 #include "cook_recipes.h"
+#include "cook_grid.h"
 #include "ingredient_catalog.h"
+#include "shop_selection.h"
 #include "inventory_list.h"
 #include "pokeball_icon.h"
 #include "sleep_icon.h"
@@ -162,8 +164,12 @@ bool navOpen = false, shopOpen = false, gatherOpen = false, inventoryOpen = fals
 bool daycareOfferOpen = false;
 bool berriesOpen = false;
 bool cookOpen = false;
+bool cookFromBerries = false;
+uint8_t cookGridPage = 0;
+int16_t cookScroll = 0, cookDragScroll = 0;
+bool cookDragged = false;
 int8_t selectedCookRecipe = -1;
-uint16_t *cookRecipePixels = nullptr;
+uint16_t *cookRecipePixels = nullptr; // eight 96x96 icons for the active category
 uint8_t cookRecipeLoadedMask = 0;
 uint8_t berryFeedGains[5] = {};
 uint8_t berryFeedMaxedMask = 0;
@@ -180,8 +186,9 @@ bool sleepSceneTried = false;
 #define DAYCARE_OFFER_BACK_X 72
 #define DAYCARE_OFFER_ACCEPT_X 238
 uint16_t *daycarePixels = nullptr;
-uint16_t *shopIngredientPixels = nullptr; // Four 48x48 icons cached in PSRAM
-uint8_t shopIngredientLoadedMask = 0;
+uint16_t *shopIngredientPixels = nullptr; // All 48x48 icons cached for Shop and Inventory
+uint32_t shopIngredientLoadedMask = 0;
+uint8_t shopOffers[SHOP_OFFER_COUNT] = {egg, apple, milk, cacao, large_leek, tasty_mushroom};
 int8_t shopSelectedIngredient = -1;
 uint16_t shopQuantity = 1;
 int16_t inventoryScroll = 0, inventoryDragScroll = 0;
@@ -329,9 +336,12 @@ void drawGatherRewards();
 void drawInventoryPage();
 void drawBerriesPage();
 void drawCookPage();
-void drawCookIcon(uint8_t recipe, int x, int y, uint8_t scale);
+void drawFoodPageDots(uint8_t page);
+void drawCookIcon(uint8_t recipe, int x, int y);
 void loadCookRecipeImages();
 void closeCookPage();
+void openCookFromBerries();
+void returnCookToBerries();
 void drawFeedBerryModal();
 void drawBerryFeedFeedback();
 int inventoryMaxScroll();
@@ -1231,6 +1241,7 @@ void handleTouch() {
     if (navOpen) { navDragScroll = navScroll; navDragged = false; }
     if (inventoryOpen) { inventoryDragScroll = inventoryScroll; inventoryDragged = false; }
     if (berriesOpen) { berriesDragScroll = berriesScroll; berriesDragged = false; }
+    if (cookOpen) { cookDragScroll = cookScroll; cookDragged = false; }
     tX0 = tXl = x;
     tY0 = tYl = y;
     tStart = millis();
@@ -1272,8 +1283,17 @@ void handleTouch() {
       int scroll = constrain((int)berriesDragScroll + tY0 - tYl, 0, maxScroll);
       if (scroll != berriesScroll) { berriesScroll = scroll; navDirty = true; }
     }
+    if (cookOpen && selectedCookRecipe < 0 && !swallowGesture &&
+        tY0 >= COOK_GRID_TOP && tY0 < COOK_GRID_BOTTOM &&
+        abs(tYl - tY0) > 10 && abs(tYl - tY0) > abs(tXl - tX0)) {
+      cookDragged = true;
+      int scroll = constrain((int)cookDragScroll + tY0 - tYl, 0, COOK_GRID_MAX_SCROLL);
+      if (scroll != cookScroll) { cookScroll = scroll; navDirty = true; }
+    }
     // pulsacion larga sin moverse sobre el bicho -> dialogo de soltar
-    if (!holdFired && !swallowGesture && !galleryOpen && !cardOpen && !profileOpen && !kbOpen && !clockOpen && !helpOpen && millis() - tStart > 3000 &&
+    if (!holdFired && !swallowGesture && !galleryOpen && !cardOpen && !profileOpen &&
+        !berriesOpen && !cookOpen && !kbOpen && !clockOpen && !helpOpen &&
+        millis() - tStart > 3000 &&
         abs(tXl - tX0) < 30 && abs(tYl - tY0) < 30 && inPetZone(tX0, tY0) &&
         !pet.isEgg() && !confirmUntil && !pet.ceremony) {
       confirmUntil = millis() + 10000;
@@ -1308,8 +1328,16 @@ void handleTouch() {
       int scroll = constrain((int)berriesDragScroll - dy, 0, maxScroll);
       if (scroll != berriesScroll) { berriesScroll = scroll; navDirty = true; }
     }
+    if (cookOpen && selectedCookRecipe < 0 && !swallowGesture &&
+        tY0 >= COOK_GRID_TOP && tY0 < COOK_GRID_BOTTOM &&
+        abs(dy) > 10 && abs(dy) > abs(dx)) {
+      cookDragged = true;
+      int scroll = constrain((int)cookDragScroll - dy, 0, COOK_GRID_MAX_SCROLL);
+      if (scroll != cookScroll) { cookScroll = scroll; navDirty = true; }
+    }
     if (!holdFired && !swallowGesture && !(navOpen && navDragged) &&
-        !(inventoryOpen && inventoryDragged) && !(berriesOpen && berriesDragged)) {
+        !(inventoryOpen && inventoryDragged) && !(berriesOpen && berriesDragged) &&
+        !(cookOpen && cookDragged)) {
       if (abs(dx) > 80 && abs(dy) < 70 && dt < 1200) onSwipe(dx > 0 ? 1 : -1, tX0, tXl);
       else if (abs(dy) > 80 && abs(dx) < 70 && dt < 800) onSwipeV(dy > 0 ? 1 : -1, tY0);
       else if (dt < 1500 && abs(dx) < 40 && abs(dy) < 40) onTap(tX0, tY0);
@@ -1343,6 +1371,7 @@ void openStepsCard();
 void drawStepsHud();
 
 void onSwipeV(int dir, int16_t startY) {
+  if (cookOpen) return; // category pages use horizontal swipes
   if ((profileOpen && profilePage == 1) || (cardOpen && cardPage == 5)) {
     uint8_t next = dir < 0 ? VISIBLE_MEDALS - 4 : 0;
     if (next != medalScroll) {
@@ -1395,6 +1424,30 @@ void onSwipeV(int dir, int16_t startY) {
 
 // deslizar: dir +1 = hacia la derecha
 void onSwipe(int dir, int16_t startX, int16_t endX) {
+  if (berriesOpen) {
+    if (selectedFeedBerry < 0 && dir < 0 && startX >= 300) {
+      openCookFromBerries();
+      lockTouchBrief(); sfxPlay(SFX_MENU);
+    }
+    return;
+  }
+  if (cookOpen) {
+    if (selectedCookRecipe >= 0) return;
+    if (dir < 0 && startX >= 300 && cookGridPage + 1 < COOK_GRID_PAGE_COUNT) {
+      ++cookGridPage; cookScroll = 0;
+      loadCookRecipeImages(); navDirty = true;
+      lockTouchBrief(); sfxPlay(SFX_MENU);
+    } else if (dir > 0 && startX <= 166) {
+      if (cookGridPage > 0) {
+        --cookGridPage; cookScroll = 0;
+        loadCookRecipeImages(); navDirty = true;
+      }
+      else if (cookFromBerries) returnCookToBerries();
+      else return;
+      lockTouchBrief(); sfxPlay(SFX_TAP);
+    }
+    return;
+  }
   if (inventoryOpen) {
     uint8_t category = inventoryCategoryAfterSwipe(inventoryCategory, dir, startX);
     if (category != inventoryCategory) {
@@ -1710,6 +1763,13 @@ void onTap(int16_t x, int16_t y) {
   if (cookOpen) {
     if (selectedCookRecipe >= 0) {
       if (y >= 338 && y < 382) {
+        if (selectedCookRecipe >= COOK_RECIPE_COUNT) {
+          if (x >= 171 && x < 295) {
+            selectedCookRecipe = -1; navDirty = true;
+            lockTouchBrief(); sfxPlay(SFX_TAP);
+          }
+          return;
+        }
         bool ready = canCookRecipe(pet.ingredientCounts);
         if (x >= (ready ? 100 : 171) && x < (ready ? 224 : 295)) {
           selectedCookRecipe = -1; navDirty = true;
@@ -1728,12 +1788,13 @@ void onTap(int16_t x, int16_t y) {
         }
       }
     } else if (x >= 168 && x < 298 && y >= 405 && y < 445) {
-      closeCookPage(); navOpen = true; navDirty = true;
+      if (cookFromBerries) returnCookToBerries();
+      else { closeCookPage(); navOpen = true; navDirty = true; }
       lockTouchBrief(); sfxPlay(SFX_TAP);
-    } else if (x >= 86 && x < 380 && y >= 84 && y < 84 + COOK_RECIPE_COUNT * 62) {
-      int tile = (y - 84) / 62;
-      if (tile < COOK_RECIPE_COUNT && (y - 84) % 62 < 57) {
-        selectedCookRecipe = tile; navDirty = true;
+    } else {
+      int8_t recipe = cookGridRecipeAt(x, y, cookGridPage, COOK_RECIPE_COUNT, cookScroll);
+      if (recipe >= 0) {
+        selectedCookRecipe = recipe; navDirty = true;
         lockTouchBrief(); sfxPlay(SFX_MENU);
       }
     }
@@ -1845,11 +1906,10 @@ void onTap(int16_t x, int16_t y) {
       lockTouchBrief(); sfxPlay(SFX_TAP);
       return;
     }
-    if (shopOpen && y >= 258 && y < 376) {
-      int row = (y - 258) / 64;
-      int col = x >= 241 && x < 371 ? 1 : x >= 103 && x < 233 ? 0 : -1;
-      if (col >= 0 && (y - 258) % 64 < 54) {
-        shopSelectedIngredient = row * 2 + col; shopQuantity = 1;
+    if (shopOpen) {
+      int8_t slot = shopOfferAt(x, y);
+      if (slot >= 0) {
+        shopSelectedIngredient = shopOffers[slot]; shopQuantity = 1;
         navDirty = true; lockTouchBrief(); sfxPlay(SFX_MENU);
       }
       return;
@@ -1891,7 +1951,8 @@ void onTap(int16_t x, int16_t y) {
           navOpen = false; gameMenuOpen = true; gameMenuDirty = true;
           lockTouchBrief(); sfxPlay(SFX_MENU);
         } else if (index == 2) { // Cook
-          navOpen = false; cookOpen = true; selectedCookRecipe = -1;
+          navOpen = false; cookOpen = true; cookFromBerries = false;
+          cookGridPage = 0; cookScroll = 0; selectedCookRecipe = -1;
           loadCookRecipeImages(); navDirty = true;
           lockTouchBrief(); sfxPlay(SFX_MENU);
         } else if (index == 5) { // Daycare
@@ -1904,7 +1965,11 @@ void onTap(int16_t x, int16_t y) {
           navOpen = false;
           shopOpen = index == 3;
           gatherOpen = index == 4;
-          if (shopOpen) { shopSelectedIngredient = -1; loadShopIngredients(); }
+          if (shopOpen) {
+            shopSelectedIngredient = -1;
+            chooseShopIngredients(shopOffers, [](int n) { return random(n); });
+            loadShopIngredients();
+          }
           if (gatherOpen) {
             gatherIsland = 0;
             selectIslandBerries(gatherIsland, gatherBerryChoices, [](int n) { return random(n); });
@@ -2652,64 +2717,102 @@ void loadCookRecipeImages() {
   cookRecipeLoadedMask = 0;
   if (!sdReady) return;
   if (!cookRecipePixels)
-    cookRecipePixels = (uint16_t *)ps_malloc((size_t)COOK_RECIPE_COUNT * 48 * 48 * sizeof(uint16_t));
+    cookRecipePixels = (uint16_t *)ps_malloc((size_t)COOK_RECIPES_PER_CATEGORY * 96 * 96 * sizeof(uint16_t));
   if (!cookRecipePixels) return;
-  for (uint8_t i = 0; i < COOK_RECIPE_COUNT; ++i) {
-    File file = SD_MMC.open(String("/") + COOK_RECIPES[i].file, FILE_READ);
+  for (uint8_t slot = 0; slot < COOK_RECIPES_PER_CATEGORY; ++slot) {
+    uint8_t recipe = cookGridPage * COOK_RECIPES_PER_CATEGORY + slot;
+    File file = SD_MMC.open(String("/") + COOK_RECIPES[recipe].file, FILE_READ);
     if (!file) continue;
     uint8_t header[8];
-    bool valid = file.size() == 8 + 48 * 48 * 2 &&
+    bool valid = file.size() == 8 + 96 * 96 * 2 &&
                  file.read(header, sizeof(header)) == sizeof(header) &&
-                 memcmp(header, "TPCR\x30\x00\x30\x00", sizeof(header)) == 0;
-    if (valid && file.read((uint8_t *)(cookRecipePixels + (size_t)i * 48 * 48),
-                           48 * 48 * 2) == 48 * 48 * 2)
-      cookRecipeLoadedMask |= (1u << i);
+                 memcmp(header, "TPCR\x60\x00\x60\x00", sizeof(header)) == 0;
+    if (valid && file.read((uint8_t *)(cookRecipePixels + (size_t)slot * 96 * 96),
+                           96 * 96 * 2) == 96 * 96 * 2)
+      cookRecipeLoadedMask |= (1u << slot);
     file.close();
   }
 }
 
 void closeCookPage() {
   cookOpen = false;
+  cookFromBerries = false;
   selectedCookRecipe = -1;
   if (cookRecipePixels) { free(cookRecipePixels); cookRecipePixels = nullptr; }
   cookRecipeLoadedMask = 0;
 }
 
-void drawCookIcon(uint8_t recipe, int x, int y, uint8_t scale) {
-  if (!cookRecipePixels || !(cookRecipeLoadedMask & (1u << recipe))) return;
-  const uint16_t *pixels = cookRecipePixels + (size_t)recipe * 48 * 48;
-  if (scale == 1) {
-    gfx->draw16bitRGBBitmapWithTranColor(x, y, cookRecipePixels + (size_t)recipe * 48 * 48,
-                                         0, 48, 48);
-    return;
-  }
-  for (int row = 0; row < 48; ++row) for (int col = 0; col < 48;) {
-    uint16_t color = pixels[row * 48 + col];
-    if (!color) { ++col; continue; }
-    int start = col++;
-    while (col < 48 && pixels[row * 48 + col] == color) ++col;
-    gfx->fillRect(x + start * scale, y + row * scale, (col - start) * scale, scale, color);
+void openCookFromBerries() {
+  if (inventoryBerryPixels) { free(inventoryBerryPixels); inventoryBerryPixels = nullptr; }
+  inventoryBerryLoadedMask = 0;
+  berriesOpen = false;
+  cookOpen = true;
+  cookFromBerries = true;
+  cookGridPage = 0; cookScroll = 0;
+  selectedCookRecipe = -1;
+  loadCookRecipeImages();
+  navDirty = true;
+}
+
+void returnCookToBerries() {
+  closeCookPage();
+  berriesOpen = true;
+  selectedFeedBerry = -1;
+  loadInventoryBerryImages();
+  navDirty = true;
+}
+
+void drawCookIcon(uint8_t recipe, int x, int y) {
+  uint8_t slot = recipe % COOK_RECIPES_PER_CATEGORY;
+  if (!cookRecipePixels || !(cookRecipeLoadedMask & (1u << slot))) return;
+  gfx->draw16bitRGBBitmapWithTranColor(x, y,
+      cookRecipePixels + (size_t)slot * 96 * 96, 0, 96, 96);
+}
+
+void drawFoodPageDots(uint8_t page) {
+  // Above BACK and outside the recipe/list viewport on the round display.
+  for (uint8_t i = 0; i < 2; ++i) {
+    int x = CX + (i == 0 ? -12 : 12);
+    if (i == page) gfx->fillCircle(x, 396, 4, UI_INK);
+    else gfx->drawCircle(x, 396, 4, UI_INK);
   }
 }
 
 void drawCookPage() {
   navDirty = false;
   gfx->fillScreen(UI_BG_DAY);
-  gfx->setTextColor(UI_INK); gfx->setTextSize(3);
   const char *title = T(S_COOK);
-  gfx->setCursor(CX - (int)strlen(title) * 9, 35); gfx->print(title);
+  const StrId categories[COOK_GRID_PAGE_COUNT] = {
+    S_COND_COOL, S_COND_TOUGH, S_COND_BEAUTY, S_COND_SMART, S_COND_CUTE
+  };
+  const char *flavors[COOK_GRID_PAGE_COUNT] = {"SPICY", "SOUR", "DRY", "BITTER", "SWEET"};
   const StrId stats[5] = {S_COND_COOL, S_COND_BEAUTY, S_COND_CUTE,
                           S_COND_SMART, S_COND_TOUGH};
-  for (uint8_t i = 0; i < COOK_RECIPE_COUNT; ++i) {
-    int y = 84 + i * 62;
-    gfx->fillRoundRect(86, y, 294, 57, 10, UI_WHITE);
-    gfx->drawRoundRect(86, y, 294, 57, 10, UI_INK);
-    drawCookIcon(i, 91, y + 3, 1);
-    gfx->setTextColor(UI_INK); gfx->setTextSize(2);
-    gfx->setCursor(145, y + 7); gfx->print(COOK_RECIPES[i].name);
-    gfx->setTextSize(1);
-    gfx->setCursor(145, y + 35);
-    gfx->printf("%s  +5 %s", COOK_RECIPES[i].flavor, T(stats[COOK_RECIPES[i].condition]));
+  for (uint8_t slot = 0; slot < COOK_GRID_PER_PAGE; ++slot) {
+    uint8_t recipe = cookGridPage * COOK_GRID_PER_PAGE + slot;
+    int x = COOK_GRID_X[slot % 2];
+    int y = COOK_GRID_TOP + (slot / 2) * COOK_GRID_ROW_STEP - cookScroll;
+    if (y >= COOK_GRID_BOTTOM || y + COOK_GRID_H <= COOK_GRID_TOP) continue;
+    gfx->fillRoundRect(x, y, COOK_GRID_W, COOK_GRID_H, 12, UI_WHITE);
+    gfx->drawRoundRect(x, y, COOK_GRID_W, COOK_GRID_H, 12, UI_INK);
+    drawCookIcon(recipe, x + 22, y + 13);
+  }
+  // Do not let partially visible tiles draw across the title or page controls.
+  gfx->fillRect(0, 0, 466, COOK_GRID_TOP, UI_BG_DAY);
+  gfx->fillRect(0, COOK_GRID_BOTTOM, 466, 466 - COOK_GRID_BOTTOM, UI_BG_DAY);
+  gfx->setTextColor(UI_INK); gfx->setTextSize(3);
+  gfx->setCursor(CX - (int)strlen(title) * 9, 27); gfx->print(title);
+  gfx->setTextSize(2);
+  char subtitle[32];
+  snprintf(subtitle, sizeof(subtitle), "%s - %s", T(categories[cookGridPage]), flavors[cookGridPage]);
+  gfx->setCursor(CX - (int)strlen(subtitle) * 6, 68); gfx->print(subtitle);
+  if (selectedCookRecipe < 0) {
+    for (uint8_t i = 0; i < COOK_GRID_PAGE_COUNT; ++i) {
+      int x = CX + (2 * (int)i - (COOK_GRID_PAGE_COUNT - 1)) * 10;
+      if (cookGridPage == i) gfx->fillCircle(x, 380, 4, UI_INK);
+      else gfx->drawCircle(x, 380, 4, UI_INK);
+    }
+    if (cookFromBerries) drawFoodPageDots(1);
   }
   drawProfileBackButton();
   if (selectedCookRecipe >= 0) {
@@ -2718,8 +2821,12 @@ void drawCookPage() {
     gfx->drawRoundRect(74, 92, 318, 298, 16, UI_INK);
     gfx->setTextColor(UI_INK); gfx->setTextSize(2);
     const char *name = COOK_RECIPES[recipe].name;
-    gfx->setCursor(CX - (int)strlen(name) * 6, 103); gfx->print(name);
-    drawCookIcon(recipe, 90, 140, 2);
+    uint8_t nameSize = strlen(name) > 25 ? 1 : 2;
+    gfx->setTextSize(nameSize);
+    gfx->setCursor(CX - (int)strlen(name) * nameSize * 3, 103);
+    gfx->print(name);
+    drawCookIcon(recipe, 90, 140);
+    gfx->setTextSize(2);
     gfx->setCursor(202, 172);
     gfx->printf("+5 %s", T(stats[COOK_RECIPES[recipe].condition]));
     gfx->setTextSize(1);
@@ -2777,6 +2884,7 @@ void drawBerriesPage() {
     gfx->setTextColor(UI_TRACK); gfx->setTextSize(2);
     gfx->setCursor(CX - 30, 220); gfx->print("EMPTY");
   }
+  if (selectedFeedBerry < 0) drawFoodPageDots(0);
   drawProfileBackButton();
   if (selectedFeedBerry >= 0) drawFeedBerryModal();
   flushStampedFrame();
@@ -2833,15 +2941,16 @@ void drawInventoryPage() {
       else if (id == cheri) drawButtonIcon48(CHERI_PIXELS, CHERI_PALETTE, x + 6, y + 15);
       else { gfx->setTextColor(UI_INK); gfx->setTextSize(2);
              gfx->setCursor(x + 22, y + 31); gfx->print("?"); }
-    } else if (shopIngredientPixels && (shopIngredientLoadedMask & (1 << id)))
+    } else if (shopIngredientPixels && (shopIngredientLoadedMask & (1UL << id)))
       gfx->draw16bitRGBBitmapWithTranColor(x + 6, y + 15,
           shopIngredientPixels + id * 48 * 48, 0, 48, 48);
     else { gfx->setTextColor(UI_INK); gfx->setTextSize(2);
            gfx->setCursor(x + 22, y + 31); gfx->print("?"); }
-    char name[20];
+    char name[32];
     snprintf(name, sizeof(name), "%s", inventoryCategory == 0 ? BERRY_NAMES[id] : INGREDIENT_NAMES[id]);
     name[0] = (char)toupper((unsigned char)name[0]);
-    gfx->setTextColor(UI_INK); gfx->setTextSize(3);
+    gfx->setTextColor(UI_INK);
+    gfx->setTextSize(strlen(name) > 17 ? 1 : strlen(name) > 13 ? 2 : 3);
     gfx->setCursor(x + 78, y + 12); gfx->print(name);
     gfx->setTextSize(2); gfx->setCursor(x + 78, y + 49);
     gfx->printf("x%u", inventoryCategory == 0 ? pet.berryCounts[id] : pet.ingredientCounts[id]);
@@ -2872,10 +2981,12 @@ void drawShopPurchaseModal() {
   int id = shopSelectedIngredient;
   gfx->fillRoundRect(62, 90, 342, 306, 18, UI_WHITE);
   gfx->drawRoundRect(62, 90, 342, 306, 18, UI_INK);
-  gfx->setTextColor(UI_INK); gfx->setTextSize(3);
+  gfx->setTextColor(UI_INK);
   const char *name = INGREDIENT_NAMES[id];
-  gfx->setCursor(CX - (int)strlen(name) * 9, 105); gfx->print(name);
-  if (shopIngredientPixels && (shopIngredientLoadedMask & (1 << id)))
+  uint8_t size = strlen(name) > 17 ? 1 : strlen(name) > 13 ? 2 : 3;
+  gfx->setTextSize(size);
+  gfx->setCursor(CX - (int)strlen(name) * size * 3, 105); gfx->print(name);
+  if (shopIngredientPixels && (shopIngredientLoadedMask & (1UL << id)))
     gfx->draw16bitRGBBitmapWithTranColor(108, 151,
         shopIngredientPixels + id * 48 * 48, 0, 48, 48);
   else {
@@ -2905,10 +3016,10 @@ void loadShopIngredients() {
   shopIngredientLoadedMask = 0;
   if (!sdReady) return;
   if (!shopIngredientPixels)
-    shopIngredientPixels = (uint16_t *)ps_malloc(4UL * 48 * 48 * sizeof(uint16_t));
+    shopIngredientPixels = (uint16_t *)ps_malloc((size_t)INGREDIENT_COUNT * 48 * 48 * sizeof(uint16_t));
   if (!shopIngredientPixels) return;
-  for (int i = 0; i < 4; ++i) {
-    char path[32];
+  for (uint8_t i = 0; i < INGREDIENT_COUNT; ++i) {
+    char path[40];
     snprintf(path, sizeof(path), "/%s.rgb565", INGREDIENT_FILES[i]);
     File f = SD_MMC.open(path, FILE_READ);
     if (!f) continue;
@@ -2916,7 +3027,7 @@ void loadShopIngredients() {
     bool valid = f.size() == 6 + 48 * 48 * 2 && f.read(header, sizeof(header)) == sizeof(header) &&
                  memcmp(header, "TPIN\x30\x30", sizeof(header)) == 0;
     if (valid && f.read((uint8_t *)(shopIngredientPixels + i * 48 * 48), 48 * 48 * 2) == 48 * 48 * 2)
-      shopIngredientLoadedMask |= (1 << i);
+      shopIngredientLoadedMask |= (1UL << i);
     f.close();
   }
 }
@@ -2943,22 +3054,20 @@ void drawShopPage() {
   }
 
   // Tap an ingredient to choose a quantity and buy it for $1 each.
-  for (int i = 0; i < 4; i++) {
-    int x = (i % 2) ? 241 : 103, y = 258 + (i / 2) * 64;
-    gfx->fillRoundRect(x, y, 130, 54, 10, UI_WHITE);
-    gfx->drawRoundRect(x, y, 130, 54, 10, UI_INK);
-    if (shopIngredientPixels && (shopIngredientLoadedMask & (1 << i)))
-      gfx->draw16bitRGBBitmapWithTranColor(x + 3, y + 3,
-          shopIngredientPixels + i * 48 * 48, 0, 48, 48);
+  for (uint8_t i = 0; i < SHOP_OFFER_COUNT; ++i) {
+    uint8_t id = shopOffers[i];
+    int x = SHOP_TILE_X[i % 3], y = SHOP_TILE_TOP + (i / 3) * SHOP_TILE_STEP;
+    gfx->fillRoundRect(x, y, SHOP_TILE_W, SHOP_TILE_H, 10, UI_WHITE);
+    gfx->drawRoundRect(x, y, SHOP_TILE_W, SHOP_TILE_H, 10, UI_INK);
+    // Picture-only tiles; the purchase dialog shows the full ingredient name.
+    if (shopIngredientPixels && (shopIngredientLoadedMask & (1UL << id)))
+      gfx->draw16bitRGBBitmapWithTranColor(x + (SHOP_TILE_W - 48) / 2, y + 3,
+          shopIngredientPixels + (size_t)id * 48 * 48, 0, 48, 48);
     else {
       gfx->setTextColor(UI_INK);
       gfx->setTextSize(2);
-      gfx->setCursor(x + 20, y + 19); gfx->print("?");
+      gfx->setCursor(x + (SHOP_TILE_W - 12) / 2, y + 19); gfx->print("?");
     }
-    gfx->setTextColor(UI_INK);
-    gfx->setTextSize(2);
-    gfx->setCursor(x + 55, y + 19);
-    gfx->print(INGREDIENT_NAMES[i]);
   }
   // Put the balance beside the partner instead of above the scene.
   const int signX = partnerX + 120, signY = 150, signW = 120;
@@ -6255,9 +6364,7 @@ static const int EXP_HUD_Y = 106;
 static const int EXP_HUD_W = 112;
 static const int EXP_HUD_H = 34;
 
-// Der obere Rand des runden Displays ist an den Ecken nicht sichtbar. Der
-// Schritt-Chip sitzt deshalb links ueber dem Namen, innerhalb der Kreisflaeche;
-// rechts bleibt der Expeditions-Hinweis frei.
+// Place the step chip inside the visible circle, away from the expedition hint.
 static const int STEP_HUD_X = 130;
 static const int STEP_HUD_Y = 24;
 static const int STEP_HUD_W = 126;

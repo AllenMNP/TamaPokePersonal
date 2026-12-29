@@ -32,8 +32,9 @@ int main() {
   assert(ingredientIds[0] == apple && ingredientIds[1] == cacao);
   assert(berryMaxScroll(2, 286, 94, 80) == 0);
   for (uint8_t i = 0; i < INGREDIENT_COUNT; ++i) ingredients[i] = 1;
-  assert(ownedIngredientIds(ingredients, ingredientIds) == 4);
-  assert(berryMaxScroll(4, 286, 94, 80) == 76);
+  assert(ownedIngredientIds(ingredients, ingredientIds) == INGREDIENT_COUNT);
+  for (uint8_t i = 0; i < INGREDIENT_COUNT; ++i) assert(ingredientIds[i] == i);
+  assert(berryMaxScroll(INGREDIENT_COUNT, 286, 94, 80) > 0);
 
   assert(inventoryCategoryAfterSwipe(0, -1, 340) == 1);
   assert(inventoryCategoryAfterSwipe(1, 1, 80) == 0);

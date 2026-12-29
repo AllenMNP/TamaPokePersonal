@@ -72,7 +72,7 @@ static const char *const STRINGS[LANG_COUNT][STR_COUNT] = {
     "GUARDERIA", "RECOGER",
     "Deja tu Pokemon", "en la guarderia", "hasta las 8 PM", "por $10.", "Monedas: $%u", "ACEPTAR", "SIN $", "CERRADO",
     "CONDICION", "ESTILO", "BELLEZA", "DULZURA", "INGENIO", "FUERZA",
-    "Max %s de bayas",
+    "Max %s de bayas", "RECETAS SUENO",
   },
   // ---------------- EN ----------------
   {
@@ -138,7 +138,7 @@ static const char *const STRINGS[LANG_COUNT][STR_COUNT] = {
     "DAYCARE", "RETRIEVE",
     "Drop off Pokemon", "at the Daycare", "until 8:00 PM", "for $10.", "Balance: $%u", "ACCEPT", "NOT ENOUGH $", "CLOSED",
     "CONDITION", "COOL", "BEAUTY", "CUTE", "SMART", "TOUGH",
-    "Maxed %s From Berry",
+    "Maxed %s From Berry", "SLEEP RECIPES",
   },
   // ---------------- FR ----------------
   {
@@ -204,7 +204,7 @@ static const char *const STRINGS[LANG_COUNT][STR_COUNT] = {
     "GARDERIE", "RECUPERER",
     "Deposez Pokemon", "a la garderie", "jusqu'a 20 h", "pour $10.", "Solde: $%u", "ACCEPTER", "PAS ASSEZ $", "FERME",
     "CONDITION", "STYLE", "BEAUTE", "MIGNON", "ESPRIT", "ROBUSTE",
-    "Max %s par baie",
+    "Max %s par baie", "RECETTES SOMMEIL",
   },
   // ---------------- DE ----------------
   {
@@ -270,7 +270,7 @@ static const char *const STRINGS[LANG_COUNT][STR_COUNT] = {
     "TAGESPFLEGE", "ABHOLEN",
     "Pokemon abgeben", "in Tagespflege", "bis 20 Uhr", "fuer $10.", "Guthaben: $%u", "ANNEHMEN", "ZU WENIG $", "ZU",
     "KONDITION", "COOL", "SCHON", "SUSS", "KLUG", "STARK",
-    "Max %s durch Beeren",
+    "Max %s durch Beeren", "SCHLAFREZEPTE",
   },
   // ---------------- IT ----------------
   {
@@ -336,7 +336,7 @@ static const char *const STRINGS[LANG_COUNT][STR_COUNT] = {
     "ASILO", "RITIRA",
     "Lascia Pokemon", "all'asilo", "fino alle 20", "per $10.", "Saldo: $%u", "ACCETTA", "SOLDI INSUF.", "CHIUSO",
     "CONDIZIONE", "STILE", "BELLEZZA", "CARINO", "FURBO", "FORTE",
-    "Max %s da bacche",
+    "Max %s da bacche", "RICETTE SONNO",
   },
   // ---------------- PT ----------------
   {
@@ -402,7 +402,7 @@ static const char *const STRINGS[LANG_COUNT][STR_COUNT] = {
     "CRECHE", "RETIRAR",
     "Deixe Pokemon", "na creche", "ate as 20 h", "por $10.", "Saldo: $%u", "ACEITAR", "SEM $", "FECHADO",
     "CONDICAO", "ESTILO", "BELEZA", "FOFO", "SABIO", "FORTE",
-    "Max %s de bagas",
+    "Max %s de bagas", "RECEITAS SONO",
   }
 };
 

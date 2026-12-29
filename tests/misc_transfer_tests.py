@@ -30,7 +30,7 @@ class FakePort:
 
 class MiscTransferTests(unittest.TestCase):
     def test_icons_validate_and_remain_root_files(self):
-        self.assertEqual(len(misc.ingredient_files()), 4)
+        self.assertEqual(len(misc.ingredient_files()), 20)
         self.assertEqual(len(misc.berry_files()), 19)
         for path in misc.ingredient_files():
             self.assertEqual(path.stat().st_size, misc.ICON_SIZE)
