@@ -5,6 +5,7 @@
 #include "dex.h"
 #include "berry_catalog.h"
 #include "ingredient_catalog.h"
+#include "move_catalog.h"
 
 // 1 tick = 1 minuto de juego. Baja este valor para probar mas rapido
 // (p. ej. 5000UL = las estadisticas caen 12x mas rapido).
@@ -169,6 +170,11 @@ public:
   uint16_t berryCounts[BERRY_COUNT] = {};
   uint16_t ingredientCounts[INGREDIENT_COUNT] = {};
   uint16_t coins = 0;
+  uint16_t knownMoves[MOVE_SLOT_COUNT] = {};
+  int16_t knownMovesSpecies = -1;
+  // Only replaces an equipped slot after a confirmed UI action.
+  bool replaceKnownMove(uint8_t slot, uint16_t moveId);
+  bool setKnownMoves(const uint16_t (&slots)[MOVE_SLOT_COUNT]);
   uint32_t daycareEndEpoch = 0; // persisted separately from existing saves
   bool startDaycare(uint32_t nowEpoch);
   void retrieveDaycare(uint32_t nowEpoch);

@@ -8,7 +8,9 @@
 
 namespace {
 constexpr uint32_t BACKUP_MAGIC = 0x314B4254UL; // TBK1
-constexpr uint16_t BACKUP_VERSION = 4;
+constexpr uint16_t BACKUP_VERSION = 5;
+struct __attribute__((packed)) StoredMoves { int16_t species; uint16_t slots[MOVE_SLOT_COUNT]; };
+static_assert(sizeof(StoredMoves) == 10, "move storage size");
 struct LegacyShopData { uint16_t coins; uint16_t counts[LEGACY_INGREDIENT_COUNT]; };
 struct ShopData { uint16_t coins; uint16_t counts[INGREDIENT_COUNT]; };
 struct __attribute__((packed)) ConditionData { int16_t species; uint8_t values[5]; };
@@ -27,8 +29,10 @@ struct __attribute__((packed)) PetBackup {
   uint16_t expeditionSteps;
   uint8_t expeditionBonusItem;
   uint16_t berryCounts[BERRY_COUNT], ingredientCounts[INGREDIENT_COUNT], coins;
+  StoredMoves knownMoves;
 };
 static_assert(sizeof(PetBackup) <= Pet::BACKUP_MAX_BYTES, "backup buffer too small");
+constexpr size_t BACKUP_V4_BYTES = offsetof(PetBackup, knownMoves);
 constexpr size_t BACKUP_V3_BYTES = offsetof(PetBackup, ingredientCounts) +
                                    (LEGACY_INGREDIENT_COUNT + 1) * sizeof(uint16_t);
 uint32_t backupChecksum(const uint8_t *data, size_t length) { uint32_t v=2166136261UL; for(size_t i=0;i<length;i++) v=(v^data[i])*16777619UL; return v; }
@@ -81,6 +85,20 @@ void Pet::begin() {
       memcpy(ingredientCounts, legacy.counts, sizeof(legacy.counts));
     } else coins = 0;
   }
+  StoredMoves stored = {};
+  if (prefs.getBytesLength("mvslots") == sizeof(stored) &&
+      prefs.getBytes("mvslots", &stored, sizeof(stored)) == sizeof(stored)) {
+    knownMovesSpecies = stored.species;
+    memcpy(knownMoves, stored.slots, sizeof(knownMoves));
+    if ((knownMovesSpecies < -1 || knownMovesSpecies > DEX_COUNT) ||
+        !validMoveSlots(knownMoves)) {
+      knownMovesSpecies = -1;
+      memset(knownMoves, 0, sizeof(knownMoves));
+    }
+  } else {
+    knownMovesSpecies = -1;
+    memset(knownMoves, 0, sizeof(knownMoves));
+  }
   daycareEndEpoch = prefs.getUInt("dcend", 0);
   bool hadSave = prefs.getBool("init", false);
   saveLoadedFromNvs = hadSave;
@@ -117,6 +135,10 @@ void Pet::initContestCondition() {
 }
 
 void Pet::newEgg() {
+  knownMovesSpecies = -1;
+  memset(knownMoves, 0, sizeof(knownMoves));
+  StoredMoves empty = {-1, {}};
+  prefs.putBytes("mvslots", &empty, sizeof(empty));
   memset(contestCondition, 0, sizeof(contestCondition));
   memset(berryConditionGains, 0, sizeof(berryConditionGains));
   berryFeedMaxedMask = 0;
@@ -363,19 +385,22 @@ size_t Pet::exportBackup(uint8_t *out, size_t capacity) const {
   b.expeditionMinutes=expeditionMinutes; b.expeditionSteps=expeditionSteps; b.expeditionBonusItem=expeditionBonusItem;
   memcpy(b.berryCounts, berryCounts, sizeof(berryCounts));
   memcpy(b.ingredientCounts, ingredientCounts, sizeof(ingredientCounts)); b.coins=coins;
+  b.knownMoves.species = knownMovesSpecies;
+  memcpy(b.knownMoves.slots, knownMoves, sizeof(knownMoves));
   b.checksum=0;b.checksum=backupChecksum(reinterpret_cast<const uint8_t*>(&b),sizeof(b));memcpy(out,&b,sizeof(b));return sizeof(b);
 }
 
 bool Pet::importBackup(const uint8_t *data, size_t length) {
   constexpr size_t v2Size = offsetof(PetBackup, berryCounts);
   constexpr size_t oldSize = v2Size - 4;
-  if (!data || (length != sizeof(PetBackup) && length != BACKUP_V3_BYTES &&
+  if (!data || (length != sizeof(PetBackup) && length != BACKUP_V4_BYTES && length != BACKUP_V3_BYTES &&
                 length != v2Size && length != oldSize && length != oldSize - 2)) return false;
   uint8_t raw[sizeof(PetBackup)] = {}; memcpy(raw, data, length);
   uint32_t sum; memcpy(&sum, raw + 8, 4); memset(raw + 8, 0, 4);
   uint16_t version, storedLength; memcpy(&version, raw + 4, 2); memcpy(&storedLength, raw + 6, 2);
   if (storedLength != length || sum != backupChecksum(raw, length) ||
-      (version == 4 ? length != sizeof(PetBackup) :
+      (version == 5 ? length != sizeof(PetBackup) :
+       version == 4 ? length != BACKUP_V4_BYTES :
        version == 3 ? length != BACKUP_V3_BYTES :
        version == 2 ? length != v2Size : version != 1 || (length != oldSize && length != oldSize - 2))) return false;
   PetBackup b = {};
@@ -391,6 +416,7 @@ bool Pet::importBackup(const uint8_t *data, size_t length) {
                     LEGACY_INGREDIENT_COUNT * sizeof(uint16_t));
     memcpy(&b.coins, raw + BACKUP_V3_BYTES - sizeof(uint16_t), sizeof(b.coins));
   } else memcpy(&b, raw, length);
+  if (version < 5) b.knownMoves.species = -1;
   if (version == 1) { b.expeditionMinutes=0; b.expeditionSteps=0; b.expeditionBonusItem=EXP_ITEM_NONE; }
   if (version < 3) {
     memset(b.berryCounts, 0, sizeof(b.berryCounts));
@@ -399,7 +425,7 @@ bool Pet::importBackup(const uint8_t *data, size_t length) {
   b.version=BACKUP_VERSION; b.length=sizeof(b); b.checksum=0;
   sum=backupChecksum(reinterpret_cast<const uint8_t*>(&b),sizeof(b));
   if (b.expeditionMinutes && (!expeditionStepGoal(b.expeditionMinutes) || b.expeditionBonusItem >= EXP_ITEM_COUNT || b.expeditionSteps > expeditionStepGoal(b.expeditionMinutes))) return false;
-  if (b.coins > SHOP_MAX_COINS) return false;
+  if (b.coins > SHOP_MAX_COINS || !validMoveSlots(b.knownMoves.slots)) return false;
   if (b.magic!=BACKUP_MAGIC || b.version!=BACKUP_VERSION || b.length!=sizeof(b) || sum!=backupChecksum(reinterpret_cast<const uint8_t*>(&b),sizeof(b)) || b.speciesId < -1 || b.speciesId > DEX_COUNT || b.eggTarget < 1 || b.eggTarget > DEX_COUNT || (b.expeditionRewardItem != EXP_ITEM_NONE && b.expeditionRewardItem >= EXP_ITEM_COUNT) || (b.expeditionSite != EXP_SITE_NONE && b.expeditionSite >= EXPEDITION_SITE_COUNT)) return false;
   expeditionMinutes=b.expeditionMinutes; expeditionSteps=b.expeditionSteps; expeditionBonusItem=b.expeditionBonusItem;
   prefs.putBool("init", true);
@@ -421,6 +447,15 @@ bool Pet::importBackup(const uint8_t *data, size_t length) {
   memcpy(berryCounts, b.berryCounts, sizeof(berryCounts));
   prefs.putBytes("berries", berryCounts, sizeof(berryCounts));
   coins = b.coins; memcpy(ingredientCounts, b.ingredientCounts, sizeof(ingredientCounts));
+  knownMovesSpecies = b.knownMoves.species;
+  memcpy(knownMoves, b.knownMoves.slots, sizeof(knownMoves));
+  if (knownMovesSpecies != b.speciesId || knownMovesSpecies < 1 || knownMovesSpecies > DEX_COUNT) {
+    knownMovesSpecies = b.speciesId;
+    memset(knownMoves, 0, sizeof(knownMoves));
+  }
+  StoredMoves restoredMoves = {knownMovesSpecies, {}};
+  memcpy(restoredMoves.slots, knownMoves, sizeof(knownMoves));
+  prefs.putBytes("mvslots", &restoredMoves, sizeof(restoredMoves));
   ShopData shop = {coins, {}};
   memcpy(shop.counts, ingredientCounts, sizeof(ingredientCounts));
   prefs.putBytes("shopdata", &shop, sizeof(shop));
@@ -827,6 +862,10 @@ void Pet::release() {
 
 void Pet::hatch() {
   speciesId = eggTarget;
+  knownMovesSpecies = speciesId;
+  memset(knownMoves, 0, sizeof(knownMoves));
+  StoredMoves initial = {speciesId, {}};
+  prefs.putBytes("mvslots", &initial, sizeof(initial));
   memset(contestCondition, 0, sizeof(contestCondition));
   memset(berryConditionGains, 0, sizeof(berryConditionGains));
   berryFeedMaxedMask = 0;
@@ -1009,6 +1048,10 @@ void Pet::evolveTo(int16_t target) {
   if (!canEvolveTo(target)) return;
   prevSpeciesId = speciesId;
   speciesId = target;
+  knownMovesSpecies = target; // preserve equipped moves through evolution
+  StoredMoves evolved = {target, {}};
+  memcpy(evolved.slots, knownMoves, sizeof(knownMoves));
+  prefs.putBytes("mvslots", &evolved, sizeof(evolved));
   ConditionData condition = {speciesId, {}};
   memcpy(condition.values, contestCondition, sizeof(contestCondition));
   prefs.putBytes("condition", &condition, sizeof(condition));
@@ -1816,6 +1859,28 @@ bool Pet::cookRecipe(uint8_t recipe) {
   noteDailyGoal(DAILY_GOAL_CARE, 1);
   save();
   return true;
+}
+
+bool Pet::setKnownMoves(const uint16_t (&slots)[MOVE_SLOT_COUNT]) {
+  if (speciesId < 1 || speciesId > DEX_COUNT) return false;
+  if (!validMoveSlots(slots)) return false;
+  StoredMoves next = {speciesId, {}};
+  memcpy(next.slots, slots, sizeof(next.slots));
+  if (prefs.putBytes("mvslots", &next, sizeof(next)) != sizeof(next)) return false;
+  knownMovesSpecies = speciesId;
+  memcpy(knownMoves, slots, sizeof(knownMoves));
+  return true;
+}
+
+bool Pet::replaceKnownMove(uint8_t slot, uint16_t moveId) {
+  if (slot >= MOVE_SLOT_COUNT || !moveId || moveId > 2000 || speciesId < 1 ||
+      knownMovesSpecies != speciesId) return false;
+  for (uint8_t i = 0; i < MOVE_SLOT_COUNT; ++i)
+    if (knownMoves[i] == moveId) return false;
+  uint16_t next[MOVE_SLOT_COUNT];
+  memcpy(next, knownMoves, sizeof(next));
+  next[slot] = moveId;
+  return setKnownMoves(next);
 }
 
 bool Pet::buyIngredient(uint8_t id, uint16_t quantity) {

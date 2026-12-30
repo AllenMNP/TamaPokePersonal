@@ -29,6 +29,9 @@
 #include "cook_grid.h"
 #include "ingredient_catalog.h"
 #include "shop_selection.h"
+#include "contest_layout.h"
+#include "contest_round.h"
+#include "move_card.h"
 #include "inventory_list.h"
 #include "pokeball_icon.h"
 #include "sleep_icon.h"
@@ -112,6 +115,7 @@ PmdMon galleryPmd;  // sprite grande de la vista detalle de la galeria (PMD/TPK2
 
 // galeria pokedex
 bool galleryOpen = false;
+bool galleryFromNav = false;
 bool galleryDirty = false;
 int galleryPage = 0;        // 10 paginas de 16
 int16_t galleryDetail = 0;  // dex en vista detalle, 0 = rejilla
@@ -121,7 +125,7 @@ uint8_t galleryRegion = 0;  // 0 all, 1 Kanto, 2 Johto, 3 Hoenn
 bool screenOff = false;       // pulsacion corta del boton PWR
 bool cardOpen = false;        // ficha del bicho (deslizar vertical)
 bool profileOpen = false;     // dedicated pages from right-side left swipe
-uint8_t profilePage = 0;      // 0 profile, 1 medals, 2 condition, 3 battle/stats
+uint8_t profilePage = 0;      // 0 profile, 1 medals, 2 condition, 3 moves
 #define VISIBLE_MEDALS 8        // the retired ninth achievement remains in old saves
 uint8_t medalScroll = 0;      // first medal visible: 0 or 4 (one page per swipe)
 bool bottomPanelVisible = false;  // hidden on boot; swipe up from bottom to reveal
@@ -163,6 +167,12 @@ bool gameMenuOpen = false;
 bool navOpen = false, shopOpen = false, gatherOpen = false, inventoryOpen = false, daycareOpen = false;
 bool daycareOfferOpen = false;
 bool berriesOpen = false;
+bool contestOpen = false;
+int8_t contestSelectedMove = -1;
+ContestRound contestRound;
+bool contestReady = false;
+int16_t contestLogScroll = 0, contestLogDragScroll = 0;
+bool contestLogDragged = false;
 bool cookOpen = false;
 bool cookFromBerries = false;
 uint8_t cookGridPage = 0;
@@ -212,12 +222,23 @@ uint8_t gatherBerryLoadedMask = 0;
 #define GATHER_ISLAND_Y 67  // same position on selection and journey screens
 uint16_t *gatherJourneyIsland = nullptr;
 bool navDirty = true;
+MoveLearn moveChoices[128] = {};
+uint8_t moveChoiceCount = 0;
+int16_t moveListScroll = 0, moveDragScroll = 0;
+bool moveDragged = false;
+int16_t moveCachedSpecies = -1;
+uint8_t moveCachedLevel = 0;
+int16_t moveModalChoice = -1; // list index
+int16_t moveSelectedChoice = -1; // selected list index, -1 if none
+int8_t moveReplaceSlot = -1; // pending confirmation
+int8_t moveDetailSlot = -1; // read-only equipped-move details
+File moveCatalogFile;
 // Scroll only the list between the title and BACK button.
 #define NAV_TOP 104
 #define NAV_BOTTOM 383
 #define NAV_STEP 82
 #define NAV_TILE_H 62
-#define NAV_COUNT 6
+#define NAV_COUNT 7
 #define NAV_MAX_SCROLL (NAV_COUNT * NAV_STEP - 20 - (NAV_BOTTOM - NAV_TOP))
 int16_t navScroll = 0, navDragScroll = 0;
 bool navDragged = false;
@@ -322,6 +343,14 @@ void renderSwipeProfilePages();
 void renderConditionPage();
 void drawProfileBackButton();
 void drawNavPage();
+void drawContestPreview();
+bool prepareContest();
+bool playContestRound(uint16_t moveId, uint8_t judge);
+void refreshMoveCard();
+bool getMoveInfo(uint16_t id, MoveInfo &out);
+void moveCardTap(int16_t x, int16_t y);
+void renderMoveCard();
+uint16_t *loadDayScene(const char *path, const char *magic);
 void drawDaycarePage();
 void drawDaycareOffer();
 void drawRestStandby();
@@ -492,6 +521,7 @@ const char *screenName() {
   if (daycareOpen) return "daycare";
   if (daycareOfferOpen) return "daycare-offer";
   if (shopOpen) return "shop";
+  if (contestOpen) return "contest-preview";
   if (navOpen) return "navigation";
   if (gameMenuOpen) return "game-menu";
   if (pet.sleeping && !pet.isEgg() && !pet.ceremony) return "rest-standby";
@@ -501,12 +531,17 @@ const char *screenName() {
 bool staticScreenClean() {
   if (pet.awaitingStarter()) return !starterDirty;
   if (galleryOpen && !galleryDetail) return !galleryDirty;
+  if (profileOpen && profilePage == 3)
+    return !cardDirty && pet.speciesId == moveCachedSpecies && pet.level() == moveCachedLevel;
+  if (cardOpen && cardPage == 4)
+    return !cardDirty && pet.speciesId == moveCachedSpecies && pet.level() == moveCachedLevel;
   if (battleOpen && battleResolved) return !battleDirty;
   if (kbOpen) return !keyboardDirty;
   if (helpOpen) return !helpDirty;
   if (clockOpen) return !clockDirty;
   if (cardOpen) return !cardDirty;
   if (gameMenuOpen) return !gameMenuDirty;
+  if (contestOpen) return !navDirty;
   if (gatherJourneyOpen) return false;
   if (navOpen || gatherOpen || gatherRewardsOpen || inventoryOpen || berriesOpen || cookOpen) return !navDirty;
   if (daycareOfferOpen) return false; // balance and closing time can change
@@ -602,7 +637,7 @@ void ensureMon() {
 bool mainScreenReadyForAmbientSound() {
   if (audioMode() != SOUND_FULL || screenOff || dimStage > 0) return false;
   if (pet.awaitingStarter() || pet.isEgg() || pet.sleeping || pet.ceremony) return false;
-  if (battleOpen || gameOpen || gameMenuOpen || navOpen || shopOpen || cookOpen || gatherOpen || gatherJourneyOpen || gatherRewardsOpen || profileOpen || sackOpen || cardOpen || galleryOpen || kbOpen || clockOpen || helpOpen) return false;
+  if (battleOpen || gameOpen || gameMenuOpen || navOpen || contestOpen || shopOpen || cookOpen || gatherOpen || gatherJourneyOpen || gatherRewardsOpen || profileOpen || sackOpen || cardOpen || galleryOpen || kbOpen || clockOpen || helpOpen) return false;
   if (feedMenuUntil || confirmUntil || choiceKind || bathUntil || wildPromptUntil || petEventUntil) return false;
   if (pet.evolving() || pet.wantEvolveButton() || pet.canRunawayNow() || pet.wantFarewellButton()) return false;
   return true;
@@ -629,7 +664,7 @@ uint16_t renderIntervalMs() {
   if (shopOpen) return powerSave ? 350 : 190;
   if (daycareOpen) return powerSave ? 300 : 180;
   if (pet.sleeping && !pet.isEgg()) return powerSave ? 350 : 200;
-  if (navOpen || daycareOfferOpen) return powerSave ? 120 : 60;
+  if (navOpen || daycareOfferOpen || contestOpen) return powerSave ? 120 : 60;
   if (inventoryOpen || berriesOpen || cookOpen) return powerSave ? 120 : 60;
   if (galleryOpen || cardOpen || kbOpen || clockOpen || helpOpen || gameMenuOpen || gatherOpen || gatherRewardsOpen) return powerSave ? 650 : 320;
   if (!powerSave) return 100;
@@ -646,7 +681,7 @@ bool lightSleepAllowed(uint32_t now) {
   if (gameOpen || sackOpen || battleOpen || bathUntil) return false;
   if (pet.awaitingStarter() || feedMenuUntil || confirmUntil || choiceKind || wildPromptUntil || petEventUntil) return false;
   if (pet.evolving() || pet.ceremony || pet.eating() || pet.showHeart()) return false;
-  if (galleryOpen || cardOpen || profileOpen || kbOpen || clockOpen || helpOpen || gameMenuOpen || navOpen || shopOpen || gatherOpen || gatherJourneyOpen || gatherRewardsOpen || inventoryOpen || berriesOpen || cookOpen || daycareOpen || daycareOfferOpen) return false;
+  if (galleryOpen || cardOpen || profileOpen || kbOpen || clockOpen || helpOpen || gameMenuOpen || navOpen || contestOpen || shopOpen || gatherOpen || gatherJourneyOpen || gatherRewardsOpen || inventoryOpen || berriesOpen || cookOpen || daycareOpen || daycareOfferOpen) return false;
   return true;
 }
 
@@ -723,7 +758,7 @@ void loop() {
   ensureMon();
   setPowerCacheInterval(powerSave ? 10000UL : 2000UL);
   pet.ensureDailyGoals();
-  maybeOfferWildEncounter(now);
+  // Wild encounters paused while the Battle card is replaced by the Moves card.
   maybeOfferPetEvent(now);
   maybeOfferMorning(now);
   maybePlayAmbientSound(now);
@@ -956,6 +991,7 @@ void handleSerial() {
     Serial.println("DONE");
   } else if (line == "GAL") {
     galleryOpen = !galleryOpen;
+    galleryFromNav = false;
     galleryDetail = 0;
     galleryDirty = true;
     if (!galleryOpen) galleryPmd.unload();
@@ -1239,6 +1275,12 @@ void handleTouch() {
 
   if (pressed && !wasPressed) {  // empieza el gesto
     if (navOpen) { navDragScroll = navScroll; navDragged = false; }
+    if (contestOpen && contestRound.phase == CONTEST_LOG) {
+      contestLogDragScroll = contestLogScroll; contestLogDragged = false;
+    }
+    if ((profileOpen && profilePage == 3) || (cardOpen && cardPage == 4)) {
+      moveDragScroll = moveListScroll; moveDragged = false;
+    }
     if (inventoryOpen) { inventoryDragScroll = inventoryScroll; inventoryDragged = false; }
     if (berriesOpen) { berriesDragScroll = berriesScroll; berriesDragged = false; }
     if (cookOpen) { cookDragScroll = cookScroll; cookDragged = false; }
@@ -1264,6 +1306,22 @@ void handleTouch() {
       navDragged = true;
       int scroll = constrain((int)navDragScroll + tY0 - tYl, 0, NAV_MAX_SCROLL);
       if (scroll != navScroll) { navScroll = scroll; navDirty = true; }
+    }
+    if (contestOpen && contestRound.phase == CONTEST_LOG && !swallowGesture &&
+        tY0 >= CONTEST_LOG_TOP && tY0 < CONTEST_LOG_BOTTOM &&
+        abs(tYl - tY0) > 10 && abs(tYl - tY0) > abs(tXl - tX0)) {
+      contestLogDragged = true;
+      int scroll = constrain((int)contestLogDragScroll + tY0 - tYl,
+                             0, contestLogMaxScroll(contestRound));
+      if (scroll != contestLogScroll) { contestLogScroll = scroll; navDirty = true; }
+    }
+    if (((profileOpen && profilePage == 3) || (cardOpen && cardPage == 4)) &&
+        moveModalChoice < 0 && moveReplaceSlot < 0 && !swallowGesture &&
+        tY0 >= MOVE_LIST_TOP && tY0 < MOVE_LIST_BOTTOM &&
+        moveDetailSlot < 0 && abs(tYl - tY0) > 10 && abs(tYl - tY0) > abs(tXl - tX0)) {
+      moveDragged = true;
+      int scroll = constrain((int)moveDragScroll + tY0 - tYl, 0, moveListMaxScroll(moveChoiceCount));
+      if (scroll != moveListScroll) { moveListScroll = scroll; cardDirty = true; }
     }
     if (inventoryOpen && !swallowGesture && tY0 >= INVENTORY_TOP && tY0 < INVENTORY_BOTTOM &&
         abs(tYl - tY0) > 10 && abs(tYl - tY0) > abs(tXl - tX0)) {
@@ -1310,6 +1368,22 @@ void handleTouch() {
       int scroll = constrain((int)navDragScroll - dy, 0, NAV_MAX_SCROLL);
       if (scroll != navScroll) { navScroll = scroll; navDirty = true; }
     }
+    if (contestOpen && contestRound.phase == CONTEST_LOG && !swallowGesture &&
+        tY0 >= CONTEST_LOG_TOP && tY0 < CONTEST_LOG_BOTTOM &&
+        abs(dy) > 10 && abs(dy) > abs(dx)) {
+      contestLogDragged = true;
+      int scroll = constrain((int)contestLogDragScroll - dy,
+                             0, contestLogMaxScroll(contestRound));
+      if (scroll != contestLogScroll) { contestLogScroll = scroll; navDirty = true; }
+    }
+    if (((profileOpen && profilePage == 3) || (cardOpen && cardPage == 4)) &&
+        moveModalChoice < 0 && moveReplaceSlot < 0 && !swallowGesture &&
+        tY0 >= MOVE_LIST_TOP && tY0 < MOVE_LIST_BOTTOM &&
+        moveDetailSlot < 0 && abs(dy) > 10 && abs(dy) > abs(dx)) {
+      moveDragged = true;
+      int scroll = constrain((int)moveDragScroll - dy, 0, moveListMaxScroll(moveChoiceCount));
+      if (scroll != moveListScroll) { moveListScroll = scroll; cardDirty = true; }
+    }
     if (inventoryOpen && !swallowGesture && tY0 >= INVENTORY_TOP && tY0 < INVENTORY_BOTTOM &&
         abs(dy) > 10 && abs(dy) > abs(dx)) {
       inventoryDragged = true;
@@ -1337,7 +1411,7 @@ void handleTouch() {
     }
     if (!holdFired && !swallowGesture && !(navOpen && navDragged) &&
         !(inventoryOpen && inventoryDragged) && !(berriesOpen && berriesDragged) &&
-        !(cookOpen && cookDragged)) {
+        !(cookOpen && cookDragged) && !moveDragged && !contestLogDragged) {
       if (abs(dx) > 80 && abs(dy) < 70 && dt < 1200) onSwipe(dx > 0 ? 1 : -1, tX0, tXl);
       else if (abs(dy) > 80 && abs(dx) < 70 && dt < 800) onSwipeV(dy > 0 ? 1 : -1, tY0);
       else if (dt < 1500 && abs(dx) < 40 && abs(dy) < 40) onTap(tX0, tY0);
@@ -1371,6 +1445,8 @@ void openStepsCard();
 void drawStepsHud();
 
 void onSwipeV(int dir, int16_t startY) {
+  if (moveModalChoice >= 0 || moveReplaceSlot >= 0 || moveDetailSlot >= 0) return;
+  if (contestOpen) return;
   if (cookOpen) return; // category pages use horizontal swipes
   if ((profileOpen && profilePage == 1) || (cardOpen && cardPage == 5)) {
     uint8_t next = dir < 0 ? VISIBLE_MEDALS - 4 : 0;
@@ -1424,6 +1500,8 @@ void onSwipeV(int dir, int16_t startY) {
 
 // deslizar: dir +1 = hacia la derecha
 void onSwipe(int dir, int16_t startX, int16_t endX) {
+  if (moveModalChoice >= 0 || moveReplaceSlot >= 0 || moveDetailSlot >= 0) return;
+  if (contestOpen) return;
   if (berriesOpen) {
     if (selectedFeedBerry < 0 && dir < 0 && startX >= 300) {
       openCookFromBerries();
@@ -1474,6 +1552,7 @@ void onSwipe(int dir, int16_t startX, int16_t endX) {
     if (dir < 0 && startX >= 300 && profilePage < 3) {
       profilePage++;
       if (profilePage == 1) medalScroll = 0;
+      if (profilePage == 3) { moveCachedSpecies = -1; refreshMoveCard(); }
       lockTouchBrief();
       sfxPlay(SFX_MENU);
     } else if (dir > 0) {
@@ -1490,6 +1569,7 @@ void onSwipe(int dir, int16_t startX, int16_t endX) {
     cardPage = p < 0 ? 0 : (p >= CARD_COUNT ? CARD_COUNT - 1 : p);
     if (cardPage != old) {
       if (cardPage == 5) medalScroll = 0;
+      if (cardPage == 4) { moveCachedSpecies = -1; refreshMoveCard(); }
       expeditionTrainChoiceOpen = false; cardDirty = true; sfxPlay(SFX_MENU);
     }
     return;
@@ -1510,7 +1590,7 @@ void onSwipe(int dir, int16_t startX, int16_t endX) {
     return;
   }
   if (!galleryOpen && dir > 0 && startX <= 90 && endX >= 180) {
-    // Left-edge swipe opens navigation; Pokédex opens via the Pokéball button.
+    // Left-edge swipe opens navigation; the Pokeball button opens Play.
     if (!pet.isEgg() && !pet.sleeping && !pet.ceremony &&
         !confirmUntil && !feedMenuUntil && !choiceKind && !bathUntil && !pet.evolving()) {
       navOpen = true;
@@ -1534,7 +1614,8 @@ void onSwipe(int dir, int16_t startX, int16_t endX) {
   if (np < 0) {                // retroceder desde la primera = salir
     galleryOpen = false;
     galleryPmd.unload();
-    markUiDirty();
+    if (galleryFromNav) { galleryFromNav = false; navOpen = true; navDirty = true; }
+    else markUiDirty();
     lockTouchBrief();
     sfxPlay(SFX_TAP);
     return;
@@ -1577,6 +1658,55 @@ void startGameMenuChoice(uint8_t idx) {
 }
 
 void onTap(int16_t x, int16_t y) {
+  if (contestOpen) {
+    if (contestSelectedMove >= 0) {
+      int8_t action = contestModalActionAt(x, y);
+      if (action >= 2 && action <= 4) {
+        // Judge choice is recorded only as a touch target; bonuses come later.
+        if (playContestRound(pet.knownMoves[contestSelectedMove], action - 2)) {
+          contestSelectedMove = -1;
+          contestLogScroll = 0;
+          navDirty = true; sfxPlay(SFX_MENU);
+        } else sfxPlay(SFX_DENY);
+      } else if (action == 1) {
+        contestSelectedMove = -1;
+        navDirty = true; sfxPlay(SFX_TAP);
+      } else return; // modal blocks the underlying page
+    } else if (contestRound.phase == CONTEST_CATEGORY) {
+      int8_t selected = contestCategoryAt(x, y);
+      if (selected >= 0 && contestReady && contestRound.selectCategory(selected + 1)) {
+        navDirty = true; sfxPlay(SFX_MENU);
+      } else if (selected < 0 && x >= 168 && x < 298 && y >= 405 && y < 445) {
+        contestOpen = false; contestReady = false; contestRound.reset();
+        navOpen = true; navDirty = true; sfxPlay(SFX_TAP);
+      } else return;
+    } else if (contestRound.phase == CONTEST_LOG) {
+      if (contestActionAt(x, y) &&
+          (contestRound.revealNext() || contestRound.advance())) {
+        contestLogScroll = contestRound.phase == CONTEST_LOG ?
+            contestLogMaxScroll(contestRound) : 0;
+        navDirty = true; sfxPlay(SFX_MENU);
+      } else return;
+    } else if (contestRound.phase == CONTEST_RESULTS) {
+      if (contestActionAt(x, y)) {
+        contestOpen = false; contestReady = false;
+        contestRound.reset(); contestLogScroll = 0;
+        navDirty = true; markUiDirty(); sfxPlay(SFX_TAP);
+      } else return;
+    } else {
+      int8_t move = contestMoveAt(x, y);
+      MoveInfo info;
+      if (contestReady && move >= 0 && pet.knownMoves[move] &&
+          getMoveInfo(pet.knownMoves[move], info)) {
+        contestSelectedMove = move; navDirty = true; sfxPlay(SFX_MENU);
+      } else if (move < 0) {
+        contestOpen = false; contestReady = false; contestRound.reset();
+        contestLogScroll = 0; navOpen = true; navDirty = true; sfxPlay(SFX_TAP);
+      } else return; // empty slot or missing SD data, never show a fake move
+    }
+    lockTouchBrief();
+    return;
+  }
   // Serial.printf("TOUCH %d %d\n", x, y);  // diagnostico (silenciado: satura el log)
   if (pet.awaitingStarter()) {  // primera partida: region y despues inicial
     if (starterRegion == 0xFF) {
@@ -1634,28 +1764,27 @@ void onTap(int16_t x, int16_t y) {
     return;
   }
   if (profileOpen) {
+    if (profilePage == 3 && (moveModalChoice >= 0 || moveReplaceSlot >= 0 || moveDetailSlot >= 0)) {
+      moveCardTap(x, y); return;
+    }
     if (x >= 168 && x < 298 && y >= 405 && y < 445) {
       profileOpen = false;
       profilePage = 0;
+      moveModalChoice = moveSelectedChoice = moveReplaceSlot = moveDetailSlot = -1;
       markUiDirty();
       lockTouchBrief();
       sfxPlay(SFX_TAP);
     } else if (profilePage == 0 && y >= 32 && y <= 92 && x >= 70 && x <= 396) {
       openKeyboard();
-    } else if (profilePage == 3 && x >= 96 && x < 370 && y >= 294 && y < 330) {
-      profileOpen = false;
-      markUiDirty();
-      lockTouchBrief();
-      startBattle();
-    } else if (profilePage == 3 && x >= 96 && x < 370 && y >= 338 && y < 374) {
-      profileOpen = false;
-      markUiDirty();
-      lockTouchBrief();
-      startSack();
+    } else if (profilePage == 3) {
+      moveCardTap(x, y);
     }
     return;
   }
   if (cardOpen) {
+    if (cardPage == 4 && (moveModalChoice >= 0 || moveReplaceSlot >= 0 || moveDetailSlot >= 0)) {
+      moveCardTap(x, y); return;
+    }
     if (cardPage == 0 && inProfilePetPortrait(x, y)) {
       speciesChirpPlay(pet.speciesId, true);
     }
@@ -1692,6 +1821,7 @@ void onTap(int16_t x, int16_t y) {
           if (dex > 0) {
             cardOpen = false;
             galleryOpen = true;
+            galleryFromNav = false;
             galleryDetail = dex;
             galleryDirty = true;
             lockTouchBrief();
@@ -1705,21 +1835,18 @@ void onTap(int16_t x, int16_t y) {
           lockTouchBrief();
         }
       }
-    } else if (cardPage == 4 && y >= 286 && y <= 336 && x >= 82 && x <= 384) {
+    } else if (cardPage == 4 && x >= 168 && x < 298 && y >= 405 && y < 445) {
       cardOpen = false;
-      markUiDirty();
-      lockTouchBrief();
-      startBattle();
-    } else if (cardPage == 4 && y >= 330 && y <= 388 && x >= 82 && x <= 384) {
-      cardOpen = false;            // boton ENTRENAR FUERZA
-      markUiDirty();
-      lockTouchBrief();
-      startSack();
+      moveModalChoice = moveSelectedChoice = moveReplaceSlot = moveDetailSlot = -1;
+      markUiDirty(); lockTouchBrief(); sfxPlay(SFX_TAP);
+    } else if (cardPage == 4) {
+      moveCardTap(x, y);
     } else if (cardPage == 7) {
       expeditionCardTap(x, y);
     } else if (y >= 400 && ((cardPage != 4 && cardPage != 5) ||
                              (x >= 168 && x < 298 && y >= 405 && y < 445))) {
       cardOpen = false;
+      moveModalChoice = moveSelectedChoice = moveReplaceSlot = moveDetailSlot = -1;
       markUiDirty();
       lockTouchBrief();
       sfxPlay(SFX_TAP);
@@ -1947,13 +2074,23 @@ void onTap(int16_t x, int16_t y) {
           loadInventoryBerryImages();
           loadShopIngredients();
           lockTouchBrief(); sfxPlay(SFX_MENU);
-        } else if (index == 1) { // Play
-          navOpen = false; gameMenuOpen = true; gameMenuDirty = true;
+        } else if (index == 1) { // Pokedex
+          navOpen = false;
+          galleryOpen = true; galleryFromNav = true;
+          galleryPage = 0; galleryDetail = 0; galleryDirty = true;
           lockTouchBrief(); sfxPlay(SFX_MENU);
         } else if (index == 2) { // Cook
           navOpen = false; cookOpen = true; cookFromBerries = false;
           cookGridPage = 0; cookScroll = 0; selectedCookRecipe = -1;
           loadCookRecipeImages(); navDirty = true;
+          lockTouchBrief(); sfxPlay(SFX_MENU);
+        } else if (index == 6) { // Contest layout prototype (no game state)
+          navOpen = false;
+          contestOpen = true;
+          contestSelectedMove = -1;
+          contestReady = prepareContest();
+          contestLogScroll = 0;
+          navDirty = true;
           lockTouchBrief(); sfxPlay(SFX_MENU);
         } else if (index == 5) { // Daycare
           navOpen = false;
@@ -1985,7 +2122,8 @@ void onTap(int16_t x, int16_t y) {
   if (gameMenuOpen) {
     if (x >= 168 && x < 298 && y >= 405 && y < 445) {
       gameMenuOpen = false;
-      navOpen = true; navDirty = true; lockTouchBrief(); sfxPlay(SFX_TAP);
+      markUiDirty();
+      lockTouchBrief(); sfxPlay(SFX_TAP);
       return;
     }
     int8_t hit = gameMenuHit(x, y);
@@ -2101,10 +2239,8 @@ void onTap(int16_t x, int16_t y) {
           lockTouchBrief(); sfxPlay(SFX_MENU);
         }
       } else if (i == 1) {
-        galleryOpen = true;
-        galleryPage = 0;
-        galleryDetail = 0;
-        galleryDirty = true;
+        gameMenuOpen = true;
+        gameMenuDirty = true;
         lockTouchBrief();
         sfxPlay(SFX_MENU);
       } else if (i == 2) {
@@ -2504,6 +2640,7 @@ void render() {
   if (inventoryOpen) { drawInventoryPage(); return; }
   if (shopOpen) { drawShopPage(); return; }
   if (gatherOpen) { drawGatherPage(); return; }
+  if (contestOpen) { drawContestPreview(); return; }
   if (navOpen) { drawNavPage(); return; }
   if (gameMenuOpen) {
     drawGameMenu();
@@ -2647,10 +2784,315 @@ void render() {
 
 // ---------- left-edge navigation and shop preview ----------
 
+struct SdMoveReader {
+  File &file;
+  bool read(uint32_t offset, void *out, size_t length) {
+    return file.seek(offset) && file.read((uint8_t *)out, length) == length;
+  }
+};
+
+bool prepareContest() {
+  contestRound.reset();
+  if (pet.isEgg() || pet.speciesId < 1 || pet.speciesId > DEX_COUNT) return false;
+  moveCachedSpecies = -1;
+  refreshMoveCard(); // only fills vacant level-eligible partner slots
+  if (!moveCatalogFile) return false;
+  bool hasPlayerMove = false;
+  for (uint16_t id : pet.knownMoves) if (id) hasPlayerMove = true;
+  if (!hasPlayerMove) return false;
+  SdMoveReader reader{moveCatalogFile};
+  MoveCatalog<SdMoveReader> catalog(reader);
+  return catalog.begin() && catalog.complete(moveCatalogFile.size()) &&
+         contestBotMoves(catalog, 303, contestRound.botMoves[0]) &&
+         contestBotMoves(catalog, 376, contestRound.botMoves[1]);
+}
+
+bool playContestRound(uint16_t moveId, uint8_t judge) {
+  if (!contestReady || contestRound.phase != CONTEST_CHOOSE) return false;
+  bool equipped = false;
+  for (uint16_t id : pet.knownMoves) if (id == moveId) equipped = true;
+  if (!equipped) return false;
+  MoveInfo player, bot[2];
+  if (!getMoveInfo(moveId, player) ||
+      !getMoveInfo(contestRound.botMove(0), bot[0]) ||
+      !getMoveInfo(contestRound.botMove(1), bot[1])) return false;
+  const uint8_t appeal[2] = {bot[0].appeal, bot[1].appeal};
+  const uint8_t types[2] = {bot[0].contestType, bot[1].contestType};
+  const uint8_t effects[CONTEST_PARTICIPANTS] = {
+    player.effectId, bot[0].effectId, bot[1].effectId
+  };
+  const uint8_t judges[2] = {(uint8_t)random(3), (uint8_t)random(3)};
+  uint8_t randomOrder[CONTEST_PARTICIPANTS] = {0, 1, 2};
+  if (contestRound.randomNext) {
+    for (uint8_t i = 0; i < CONTEST_PARTICIPANTS - 1; ++i) {
+      uint8_t j = i + (uint8_t)random(CONTEST_PARTICIPANTS - i);
+      uint8_t temp = randomOrder[i]; randomOrder[i] = randomOrder[j]; randomOrder[j] = temp;
+    }
+  }
+  return contestRound.submit(moveId, player.appeal, player.contestType,
+                             judge, appeal, types, judges, effects, randomOrder);
+}
+
+void drawContestAppealHeart(int x, int y) {
+  gfx->fillCircle(x + 4, y + 4, 4, UI_BAR_BAD);
+  gfx->fillCircle(x + 12, y + 4, 4, UI_BAR_BAD);
+  gfx->fillTriangle(x, y + 6, x + 16, y + 6, x + 8, y + 16, UI_BAR_BAD);
+}
+
+void drawContestPreview() {
+  navDirty = false;
+  gfx->fillScreen(UI_BG_DAY);
+  if (contestRound.phase == CONTEST_CATEGORY) {
+    gfx->setTextColor(UI_INK); gfx->setTextSize(3);
+    gfx->setCursor(CX - 126, 41); gfx->print("CONTEST TYPE");
+    static const char *const labels[5] = {"COOL", "BEAUTY", "CUTE", "SMART", "TOUGH"};
+    for (int i = 0; i < 5; ++i) {
+      int y = CONTEST_CATEGORY_TOP + i * CONTEST_CATEGORY_STEP;
+      gfx->fillRoundRect(CONTEST_CATEGORY_X, y, CONTEST_CATEGORY_W,
+                         CONTEST_CATEGORY_H, 11, UI_WHITE);
+      gfx->drawRoundRect(CONTEST_CATEGORY_X, y, CONTEST_CATEGORY_W,
+                         CONTEST_CATEGORY_H, 11, UI_INK);
+      gfx->setTextColor(UI_INK); gfx->setTextSize(2);
+      gfx->setCursor(CX - (int)strlen(labels[i]) * 6, y + 17); gfx->print(labels[i]);
+    }
+    drawProfileBackButton();
+    flushStampedFrame(); return;
+  }
+  if (contestRound.phase != CONTEST_CHOOSE) {
+    const char *names[CONTEST_PARTICIPANTS] = {
+      pet.nick[0] ? pet.nick : dexName(pet.speciesId), "Mawile", "Metagross"
+    };
+    bool log = contestRound.phase == CONTEST_LOG;
+    for (uint8_t row = 0; row < (log ? contestRound.visibleEvents : CONTEST_PARTICIPANTS); ++row) {
+      int y = log ? CONTEST_LOG_TOP + contestLogRowOffset(contestRound, row) - contestLogScroll
+                  : 106 + row * 92;
+      int height = log ? contestLogRowHeight(contestRound, row) : 80;
+      if (log && (y >= CONTEST_LOG_BOTTOM || y + height <= CONTEST_LOG_TOP)) continue;
+      gfx->fillRoundRect(86, y, 294, height, 12, UI_WHITE);
+      gfx->drawRoundRect(86, y, 294, height, 12, UI_INK);
+      gfx->setTextColor(UI_INK); gfx->setTextSize(2);
+      ContestLogEntry logEntry = log ? contestRound.logEvent(row) :
+                                      ContestLogEntry{CONTEST_LOG_APPEAL, 0, 0};
+      if (log && logEntry.kind == CONTEST_LOG_APPEAL) {
+        uint8_t performer = logEntry.participant;
+        MoveInfo move;
+        const ContestEvent &event = contestRound.events[performer];
+        if (!getMoveInfo(event.moveId, move)) continue;
+        gfx->setCursor(99, y + 9); gfx->printf("%s appealed to", names[performer]);
+        gfx->setCursor(99, y + 33); gfx->printf("Judge #%u with", event.judge + 1);
+        gfx->setCursor(99, y + 57); gfx->print(move.name);
+        char gained[12], total[20];
+        snprintf(gained, sizeof(gained), "+%u", event.appeal);
+        snprintf(total, sizeof(total), "Total: %u", contestRound.roundStartTotals[performer] + event.appeal);
+        gfx->setCursor(99, y + 92); gfx->print(gained);
+        drawContestAppealHeart(99 + (int)strlen(gained) * 12 + 7, y + 90);
+        gfx->setCursor(99, y + 125); gfx->print(total);
+        drawContestAppealHeart(99 + (int)strlen(total) * 12 + 7, y + 123);
+      } else if (log && logEntry.kind == CONTEST_LOG_EFFECT) {
+        uint8_t participant = logEntry.participant;
+        if (participant >= CONTEST_PARTICIPANTS) continue;
+        const ContestEvent &event = contestRound.events[participant];
+        MoveInfo move;
+        if (!getMoveInfo(event.moveId, move)) continue;
+        gfx->setTextColor(UI_INK); gfx->setTextSize(2);
+        // Separate lines avoid shrinking names like Metagross or long moves.
+        gfx->setCursor(99, y + 10); gfx->printf("%s:", names[participant]);
+        gfx->setCursor(99, y + 35); gfx->print(move.name);
+        int pos = 0;
+        for (int line = 0; line < 3 && pos >= 0; ++line) {
+          char text[MOVE_EFFECT_LINE_CHARS + 1];
+          pos = moveEffectLine(move.effect, pos, text);
+          if (!text[0]) break;
+          gfx->setCursor(99, y + 73 + line * 22); gfx->print(text);
+        }
+      } else if (log && logEntry.kind == CONTEST_LOG_CHANGE) {
+        uint8_t participant = logEntry.participant;
+        if (participant >= CONTEST_PARTICIPANTS ||
+            logEntry.change >= contestRound.events[participant].changeCount) continue;
+        const ContestVoltageChange &change = contestRound.events[participant].changes[logEntry.change];
+        gfx->setCursor(99, y + 11); gfx->printf("Judge #%u Voltage", change.judge + 1);
+        gfx->setCursor(99, y + 42);
+        gfx->printf("%u -> %u", change.before, change.after);
+      } else if (log && logEntry.kind == CONTEST_LOG_VOLTAGE) {
+        uint8_t participant = logEntry.participant;
+        if (participant >= CONTEST_PARTICIPANTS) continue;
+        const ContestEvent &event = contestRound.events[participant];
+        gfx->setCursor(99, y + 11); gfx->printf("Judge #%u MAX VOLTAGE", event.judge + 1);
+        gfx->setCursor(99, y + 40);
+        gfx->printf("%s +%u", names[participant], event.voltageBonus);
+        char label[40];
+        snprintf(label, sizeof(label), "%s +%u", names[participant], event.voltageBonus);
+        drawContestAppealHeart(99 + (int)strlen(label) * 12 + 7, y + 38);
+      } else if (log) {
+        uint8_t judge = logEntry.judge;
+        gfx->setCursor(99, y + 11); gfx->printf("Judge #%u awarded", judge + 1);
+        int line = 0;
+        for (uint8_t i = 0; i < CONTEST_PARTICIPANTS; ++i) {
+          if (contestRound.events[i].judge != judge) continue;
+          char award[36];
+          snprintf(award, sizeof(award), "%s +%u", names[i], contestRound.events[i].judgeBonus);
+          int lineY = y + 40 + line * 30;
+          gfx->setCursor(99, lineY); gfx->print(award);
+          drawContestAppealHeart(99 + (int)strlen(award) * 12 + 7, lineY - 2);
+          ++line;
+        }
+      } else {
+        uint8_t participant = contestRound.place(row);
+        gfx->setCursor(100, y + 24);
+        gfx->printf("%u. %s", row + 1, names[participant]);
+        gfx->setCursor(100, y + 51);
+        gfx->printf("%u Appeal", contestRound.totals[participant]);
+      }
+    }
+    if (log) {
+      // Mask scroll overflow, keeping the header and bottom action fixed.
+      gfx->fillRect(0, 0, 466, CONTEST_LOG_TOP, UI_BG_DAY);
+      gfx->fillRect(0, CONTEST_LOG_BOTTOM, 466, 466 - CONTEST_LOG_BOTTOM, UI_BG_DAY);
+    }
+    gfx->setTextColor(UI_INK); gfx->setTextSize(3);
+    const char *heading = log ? "ROUND LOG" : "RESULTS";
+    gfx->setCursor(CX - (int)strlen(heading) * 9, 35); gfx->print(heading);
+    gfx->fillRoundRect(CONTEST_ACTION_X, CONTEST_ACTION_Y,
+                       CONTEST_ACTION_W, CONTEST_ACTION_H, 12, UI_BAR_OK);
+    gfx->drawRoundRect(CONTEST_ACTION_X, CONTEST_ACTION_Y,
+                       CONTEST_ACTION_W, CONTEST_ACTION_H, 12, UI_INK);
+    gfx->setTextColor(UI_INK); gfx->setTextSize(2);
+    const char *button = contestRound.phase == CONTEST_RESULTS ? "HOME" :
+                         contestRound.visibleEvents < contestRound.logEventCount() ? "NEXT" : "NEXT ROUND";
+    gfx->setCursor(CX - (int)strlen(button) * 6, CONTEST_ACTION_Y + 13); gfx->print(button);
+    flushStampedFrame();
+    return;
+  }
+  if (!contestReady) {
+    gfx->setTextColor(UI_INK); gfx->setTextSize(2);
+    gfx->setCursor(101, 193); gfx->print("CONTEST DATA MISSING");
+    gfx->setCursor(119, 233); gfx->print("TAP TO RETURN");
+    flushStampedFrame(); return;
+  }
+  gfx->setTextColor(UI_INK); gfx->setTextSize(3);
+  const char *title = T(S_CONTEST);
+  gfx->setCursor(CX - (int)strlen(title) * 9, 43); gfx->print(title);
+
+  // Every new contest starts with all three judges at zero voltage.
+  for (int i = 0; i < 3; ++i) {
+    int x = CONTEST_JUDGE_X[i];
+    gfx->fillRoundRect(x, CONTEST_JUDGE_TOP, CONTEST_JUDGE_W, CONTEST_JUDGE_H,
+                       12, UI_WHITE);
+    gfx->drawRoundRect(x, CONTEST_JUDGE_TOP, CONTEST_JUDGE_W, CONTEST_JUDGE_H, 12, UI_INK);
+    gfx->setTextColor(UI_INK); gfx->setTextSize(2);
+    gfx->setCursor(x + 33, CONTEST_JUDGE_TOP + 12);
+    gfx->printf("J%d", i + 1);
+    gfx->setTextSize(1); gfx->setCursor(x + 21, CONTEST_JUDGE_TOP + 42);
+    gfx->print("VOLTAGE");
+    for (int pip = 0; pip < CONTEST_VOLTAGE_MAX; ++pip) {
+      int px = x + CONTEST_VOLTAGE_INSET + pip * CONTEST_VOLTAGE_STEP;
+      gfx->fillCircle(px, CONTEST_JUDGE_TOP + 65, CONTEST_VOLTAGE_RADIUS,
+                      pip < contestRound.voltage[i] ? UI_BAR_WARN : UI_WHITE);
+      gfx->drawCircle(px, CONTEST_JUDGE_TOP + 65, CONTEST_VOLTAGE_RADIUS, UI_INK);
+    }
+  }
+
+  // Use the partner's actual four equipped slots; leave vacant slots empty.
+  for (int i = 0; i < MOVE_SLOT_COUNT; ++i) {
+    int x = CONTEST_MOVE_X[i % 2], y = CONTEST_MOVE_Y[i / 2];
+    gfx->fillRoundRect(x, y, CONTEST_MOVE_W, CONTEST_MOVE_H, 10, UI_WHITE);
+    gfx->drawRoundRect(x, y, CONTEST_MOVE_W, CONTEST_MOVE_H, 10, UI_INK);
+    MoveInfo info;
+    if (!pet.knownMoves[i]) continue;
+    if (!getMoveInfo(pet.knownMoves[i], info)) {
+      gfx->setTextColor(UI_TRACK); gfx->setTextSize(2);
+      gfx->setCursor(x + 51, y + 22); gfx->print("?");
+      continue;
+    }
+    const char *name = info.name;
+    const char *space = strchr(name, ' ');
+    if (space) {
+      char first[20];
+      snprintf(first, sizeof(first), "%.*s", (int)(space - name), name);
+      const char *second = space + 1;
+      int fontSize = strlen(first) > 9 || strlen(second) > 9 ? 1 : 2;
+      gfx->setTextColor(UI_INK); gfx->setTextSize(fontSize);
+      int charW = 6 * fontSize;
+      gfx->setCursor(x + (CONTEST_MOVE_W - (int)strlen(first) * charW) / 2, y + 8);
+      gfx->print(first);
+      gfx->setCursor(x + (CONTEST_MOVE_W - (int)strlen(second) * charW) / 2, y + 33);
+      gfx->print(second);
+    } else {
+      int fontSize = strlen(name) > 9 ? 1 : 2;
+      gfx->setTextColor(UI_INK); gfx->setTextSize(fontSize);
+      gfx->setCursor(x + (CONTEST_MOVE_W - (int)strlen(name) * 6 * fontSize) / 2, y + 22);
+      gfx->print(name);
+    }
+  }
+  if (contestSelectedMove >= 0) {
+    MoveInfo move;
+    if (!getMoveInfo(pet.knownMoves[contestSelectedMove], move)) {
+      contestSelectedMove = -1;
+      flushStampedFrame();
+      return;
+    }
+    gfx->fillRoundRect(CONTEST_MODAL_X, CONTEST_MODAL_Y,
+                       CONTEST_MODAL_W, CONTEST_MODAL_H, 18, UI_WHITE);
+    gfx->drawRoundRect(CONTEST_MODAL_X, CONTEST_MODAL_Y,
+                       CONTEST_MODAL_W, CONTEST_MODAL_H, 18, UI_INK);
+    gfx->setTextColor(UI_INK); gfx->setTextSize(2);
+    gfx->setCursor(CX - (int)strlen(move.name) * 6, CONTEST_MODAL_Y + 23);
+    gfx->print(move.name);
+    gfx->fillRoundRect(171, CONTEST_MODAL_Y + 59, 124, 34, 10, UI_BAR_WARN);
+    gfx->setTextColor(UI_INK);
+    static const char *const categories[6] = {"-", "COOL", "BEAUTY", "CUTE", "SMART", "TOUGH"};
+    const char *category = move.contestType <= 5 ? categories[move.contestType] : "-";
+    gfx->setCursor(CX - (int)strlen(category) * 6, CONTEST_MODAL_Y + 66);
+    gfx->print(category);
+    // Base appeal shown here; move effects and judge awards resolve on use.
+    if (move.appeal == 0) {
+      gfx->setCursor(CX - 12, CONTEST_MODAL_Y + 103); gfx->print("0");
+    } else {
+      for (uint8_t heart = 0; heart < move.appeal && heart < 6; ++heart)
+        drawContestAppealHeart(CX - move.appeal * 11 + heart * 22, CONTEST_MODAL_Y + 103);
+    }
+    gfx->setTextSize(2);
+    int pos = 0;
+    for (int line = 0; line < 3 && pos >= 0; ++line) {
+      char text[MOVE_EFFECT_LINE_CHARS + 1];
+      pos = moveEffectLine(move.effect, pos, text);
+      if (!text[0]) break;
+      gfx->setCursor(CX - (int)strlen(text) * 6, CONTEST_MODAL_Y + 133 + line * 21);
+      gfx->print(text);
+    }
+    if (!contestRound.canUse(0, move.id)) {
+      gfx->setTextColor(UI_BAR_BAD); gfx->setTextSize(1);
+      gfx->setCursor(151, CONTEST_MODAL_Y + 194); gfx->print("CANNOT REPEAT MOVE");
+    }
+    for (int i = 0; i < 4; ++i) {
+      int x = CONTEST_MODAL_BUTTON_X[i];
+      gfx->fillRoundRect(x, CONTEST_MODAL_BUTTON_Y, CONTEST_MODAL_BUTTON_W,
+                         CONTEST_MODAL_BUTTON_H, 10, i ? UI_BAR_OK : UI_BAR_BAD);
+      gfx->drawRoundRect(x, CONTEST_MODAL_BUTTON_Y, CONTEST_MODAL_BUTTON_W,
+                         CONTEST_MODAL_BUTTON_H, 10, UI_INK);
+      if (i == 0) {
+        // Red X: dismiss the preview, no judge chosen.
+        int cx = x + CONTEST_MODAL_BUTTON_W / 2;
+        int cy = CONTEST_MODAL_BUTTON_Y + CONTEST_MODAL_BUTTON_H / 2;
+        for (int offset = -1; offset <= 1; ++offset) {
+          gfx->drawLine(cx - 9, cy - 9 + offset, cx + 9, cy + 9 + offset, UI_WHITE);
+          gfx->drawLine(cx - 9, cy + 9 + offset, cx + 9, cy - 9 + offset, UI_WHITE);
+        }
+      } else {
+        gfx->setTextColor(UI_INK); gfx->setTextSize(2);
+        gfx->setCursor(x + (CONTEST_MODAL_BUTTON_W - 12) / 2,
+                       CONTEST_MODAL_BUTTON_Y + 12);
+        gfx->print(i);
+      }
+    }
+  }
+  flushStampedFrame();
+}
+
 void drawNavPage() {
   navDirty = false;
   gfx->fillScreen(UI_BG_DAY);
-  const StrId choices[NAV_COUNT] = { S_INVENTORY, S_PLAY, S_COOK, S_SHOP, S_GATHER, S_DAYCARE };
+  const StrId choices[NAV_COUNT] = { S_INVENTORY, S_POKEDEX, S_COOK, S_SHOP, S_GATHER, S_DAYCARE, S_CONTEST };
   for (int i = 0; i < NAV_COUNT; i++) {
     int y = NAV_TOP + i * NAV_STEP - navScroll;
     if (y >= NAV_BOTTOM || y + NAV_TILE_H <= NAV_TOP) continue;
@@ -6134,6 +6576,204 @@ void renderCardStats() {
   gfx->print(T(S_TRAIN_STR));
 }
 
+bool getMoveInfo(uint16_t id, MoveInfo &out) {
+  if (!id || !moveCatalogFile) return false;
+  SdMoveReader reader{moveCatalogFile};
+  MoveCatalog<SdMoveReader> catalog(reader);
+  return catalog.begin() && catalog.info(id, out);
+}
+
+void refreshMoveCard() {
+  if (pet.isEgg() || pet.speciesId < 1 || pet.speciesId > DEX_COUNT) return;
+  uint8_t level = pet.level();
+  if (pet.speciesId == moveCachedSpecies && level == moveCachedLevel) return;
+  if (moveCatalogFile) moveCatalogFile.close();
+  moveModalChoice = moveSelectedChoice = moveReplaceSlot = moveDetailSlot = -1;
+  moveListScroll = 0;
+  moveCachedSpecies = -1;
+  moveCachedLevel = 0;
+  moveChoiceCount = 0;
+  if (!sdReady) {
+    moveCachedSpecies = pet.speciesId; moveCachedLevel = level;
+    cardDirty = true;
+    return; // do not change equipped moves when SD is absent
+  }
+  moveCatalogFile = SD_MMC.open("/contest-moves-dp-v2.bin", FILE_READ);
+  if (!moveCatalogFile) {
+    moveCachedSpecies = pet.speciesId; moveCachedLevel = level;
+    cardDirty = true;
+    return;
+  }
+  SdMoveReader reader{moveCatalogFile};
+  MoveCatalog<SdMoveReader> catalog(reader);
+  uint32_t offset; uint16_t count;
+  if (!catalog.begin() || !catalog.complete(moveCatalogFile.size()) ||
+      !catalog.learnset(pet.speciesId, offset, count)) {
+    moveCatalogFile.close();
+    moveCachedSpecies = pet.speciesId; moveCachedLevel = level;
+    cardDirty = true;
+    return;
+  }
+  uint16_t slots[MOVE_SLOT_COUNT];
+  memcpy(slots, pet.knownMoves, sizeof(slots));
+  if (pet.knownMovesSpecies != pet.speciesId) memset(slots, 0, sizeof(slots));
+  if (fillInitialMoves(catalog, pet.speciesId, level, slots) &&
+      (memcmp(slots, pet.knownMoves, sizeof(slots)) || pet.knownMovesSpecies != pet.speciesId))
+    pet.setKnownMoves(slots);
+  // Only level-up and temporarily level-100 machine moves are available.
+  for (uint16_t i = 0; i < count; ++i) {
+    MoveLearn entry;
+    if (!catalog.entry(offset, i, entry)) {
+      moveChoiceCount = 0; moveCatalogFile.close();
+      moveCachedSpecies = pet.speciesId; moveCachedLevel = level;
+      cardDirty = true;
+      return;
+    }
+    if ((entry.method == MOVE_METHOD_LEVEL || entry.method == MOVE_METHOD_MACHINE) &&
+        entry.level <= level && moveChoiceCount < 128) {
+      bool seen = false;
+      for (uint8_t j = 0; j < moveChoiceCount; ++j)
+        if (moveChoices[j].id == entry.id) seen = true;
+      if (!seen) moveChoices[moveChoiceCount++] = entry;
+    }
+  }
+  if (moveListScroll > moveListMaxScroll(moveChoiceCount))
+    moveListScroll = moveListMaxScroll(moveChoiceCount);
+  moveCachedSpecies = pet.speciesId;
+  moveCachedLevel = level;
+  cardDirty = true;
+}
+
+void moveCardTap(int16_t x, int16_t y) {
+  if (pet.speciesId != moveCachedSpecies || pet.level() != moveCachedLevel) refreshMoveCard();
+  if (moveDetailSlot >= 0) {
+    if (moveDetailBackAt(x, y)) {
+      moveDetailSlot = -1; cardDirty = true; lockTouchBrief(); sfxPlay(SFX_TAP);
+    }
+    return; // read-only modal; no replacement or underlying taps
+  }
+  if (moveReplaceSlot >= 0) {
+    int button = moveModalButtonAt(x, y);
+    if (button == 1 && moveSelectedChoice >= 0 && moveSelectedChoice < moveChoiceCount &&
+        pet.replaceKnownMove(moveReplaceSlot, moveChoices[moveSelectedChoice].id)) {
+      moveSelectedChoice = -1; sfxPlay(SFX_MENU);
+    } else if (button == 1) sfxPlay(SFX_DENY);
+    if (button >= 0) { moveReplaceSlot = -1; cardDirty = true; lockTouchBrief(); }
+    return;
+  }
+  if (moveModalChoice >= 0) {
+    int button = moveModalButtonAt(x, y);
+    if (button == 0) moveModalChoice = -1;
+    else if (button == 1) {
+      moveSelectedChoice = moveSelectedChoice == moveModalChoice ? -1 : moveModalChoice;
+      moveModalChoice = -1;
+    } else return;
+    cardDirty = true; lockTouchBrief(); sfxPlay(SFX_TAP);
+    return;
+  }
+  int choice = moveListAt(x, y, moveListScroll, moveChoiceCount);
+  if (choice >= 0) { moveModalChoice = choice; cardDirty = true; lockTouchBrief(); sfxPlay(SFX_MENU); return; }
+  int slot = moveKnownAt(x, y);
+  if (slot >= 0) {
+    if (moveSelectedChoice >= 0) moveReplaceSlot = slot;
+    else if (pet.knownMoves[slot]) moveDetailSlot = slot;
+    else return;
+    cardDirty = true; lockTouchBrief(); sfxPlay(SFX_MENU);
+  }
+}
+
+void renderMoveCard() {
+  refreshMoveCard();
+  if (!moveCatalogFile) {
+    gfx->setTextSize(2); gfx->setCursor(117, 160); gfx->print("MOVE DATA MISSING");
+    gfx->setTextSize(1); gfx->setCursor(104, 187); gfx->print("SEND contest-moves-dp.bin TO SD");
+  } else {
+    for (int i = 0; i < moveChoiceCount; ++i) {
+      int y = MOVE_LIST_TOP + i * MOVE_LIST_ROW_STEP - moveListScroll;
+      if (y >= MOVE_LIST_BOTTOM || y + MOVE_LIST_ROW_H <= MOVE_LIST_TOP) continue;
+      MoveInfo info;
+      if (!getMoveInfo(moveChoices[i].id, info)) continue;
+      gfx->fillRoundRect(MOVE_LIST_X, y, MOVE_LIST_W, MOVE_LIST_ROW_H, 7,
+                         i == moveSelectedChoice ? UI_BAR_OK : UI_WHITE);
+      gfx->drawRoundRect(MOVE_LIST_X, y, MOVE_LIST_W, MOVE_LIST_ROW_H, 7, UI_INK);
+      gfx->setTextSize(strlen(info.name) > 17 ? 1 : 2); gfx->setTextColor(UI_INK);
+      gfx->setCursor(99, y + 10); gfx->print(info.name);
+      char levelLabel[8];
+      snprintf(levelLabel, sizeof(levelLabel), "L%u", moveChoices[i].level);
+      gfx->setTextSize(2);
+      gfx->setCursor(MOVE_LIST_X + MOVE_LIST_W - 10 - (int)strlen(levelLabel) * 12, y + 10);
+      gfx->print(levelLabel);
+    }
+  }
+  // Mask both ends of the scrolling viewport before drawing fixed labels.
+  gfx->fillRect(0, 0, 466, MOVE_LIST_TOP, UI_BG_DAY);
+  gfx->fillRect(0, MOVE_LIST_BOTTOM, 466, MOVE_KNOWN_TOP - MOVE_LIST_BOTTOM, UI_BG_DAY);
+  gfx->setTextColor(UI_INK); gfx->setTextSize(3);
+  gfx->setCursor(CX - 45, 42); gfx->print("MOVES");
+  for (int slot = 0; slot < MOVE_SLOT_COUNT; ++slot) {
+    int x = MOVE_KNOWN_X[slot % 2], y = MOVE_KNOWN_TOP + slot / 2 * MOVE_KNOWN_ROW_STEP;
+    gfx->fillRoundRect(x, y, MOVE_KNOWN_W, MOVE_KNOWN_ROW_H, 9, UI_WHITE);
+    gfx->drawRoundRect(x, y, MOVE_KNOWN_W, MOVE_KNOWN_ROW_H, 9, UI_INK);
+    MoveInfo info;
+    char fallback[16];
+    snprintf(fallback, sizeof(fallback), "MOVE #%u", pet.knownMoves[slot]);
+    const char *label = !pet.knownMoves[slot] ? "-" :
+                        getMoveInfo(pet.knownMoves[slot], info) ? info.name : fallback;
+    gfx->setTextColor(UI_INK); gfx->setTextSize(strlen(label) > 9 ? 1 : 2);
+    gfx->setCursor(x + 8, y + 14); gfx->print(label);
+  }
+  if (moveModalChoice >= 0 || moveReplaceSlot >= 0 || moveDetailSlot >= 0) {
+    gfx->fillRoundRect(MOVE_MODAL_X, MOVE_MODAL_Y, MOVE_MODAL_W, MOVE_MODAL_H, 16, UI_WHITE);
+    gfx->drawRoundRect(MOVE_MODAL_X, MOVE_MODAL_Y, MOVE_MODAL_W, MOVE_MODAL_H, 16, UI_INK);
+    gfx->setTextColor(UI_INK); gfx->setTextSize(2);
+    if (moveReplaceSlot >= 0) {
+      if (pet.knownMoves[moveReplaceSlot]) {
+        gfx->setCursor(106, 155); gfx->print("Replace previous move");
+        gfx->setCursor(160, 185); gfx->print("with new move?");
+      } else {
+        gfx->setCursor(127, 155); gfx->print("Equip new move?");
+      }
+    } else {
+      MoveInfo info;
+      uint16_t id = moveDetailSlot >= 0 ? pet.knownMoves[moveDetailSlot] :
+                    moveChoices[moveModalChoice].id;
+      if (getMoveInfo(id, info)) {
+        gfx->setCursor(CX - (int)strlen(info.name) * 6, 128); gfx->print(info.name);
+        const char *categories[6] = {"-", "COOL", "BEAUTY", "CUTE", "SMART", "TOUGH"};
+        const char *type = info.contestType <= 5 ? categories[info.contestType] : "-";
+        gfx->setCursor(CX - (int)strlen(type) * 6, 163); gfx->print(type);
+        gfx->setTextSize(2);
+        int pos = 0;
+        for (int line = 0; line < 3 && pos >= 0; ++line) {
+          char text[MOVE_EFFECT_LINE_CHARS + 1];
+          pos = moveEffectLine(info.effect, pos, text);
+          if (!text[0]) break;
+          gfx->setCursor(CX - (int)strlen(text) * 6, 199 + line * 27);
+          gfx->print(text);
+        }
+      }
+    }
+    if (moveDetailSlot >= 0) {
+      gfx->fillRoundRect(MOVE_DETAIL_BACK_X, MOVE_MODAL_BUTTON_Y,
+                         MOVE_DETAIL_BACK_W, MOVE_MODAL_BUTTON_H, 9, UI_BG_DAY);
+      gfx->setTextColor(UI_INK); gfx->setTextSize(2);
+      gfx->setCursor(CX - 24, MOVE_MODAL_BUTTON_Y + 12); gfx->print("BACK");
+    } else {
+      gfx->fillRoundRect(100, MOVE_MODAL_BUTTON_Y, 123, MOVE_MODAL_BUTTON_H, 9, UI_BG_DAY);
+      gfx->fillRoundRect(243, MOVE_MODAL_BUTTON_Y, 123, MOVE_MODAL_BUTTON_H, 9, UI_BAR_OK);
+      gfx->setTextColor(UI_INK); gfx->setTextSize(2);
+      gfx->setCursor(137, MOVE_MODAL_BUTTON_Y + 12); gfx->print("BACK");
+      const char *label = moveReplaceSlot >= 0 ? "REPLACE" :
+                          moveSelectedChoice == moveModalChoice ? "UNSELECT" : "SELECT";
+      gfx->setTextSize(strlen(label) > 7 ? 1 : 2);
+      gfx->setCursor(304 - (int)strlen(label) * (strlen(label) > 7 ? 3 : 6),
+                     MOVE_MODAL_BUTTON_Y + 13);
+      gfx->print(label);
+    }
+  }
+  cardDirty = false;
+}
+
 // Which row of the source atlas to use for this Pokemon's generation.
 uint8_t petBadgeGeneration() {
   if (pet.speciesId <= 151) return 0;
@@ -6854,7 +7494,7 @@ void renderSwipeProfilePages() {
     gfx->fillScreen(UI_BG_DAY);
     if (profilePage == 1) renderCardMedals();
     else if (profilePage == 2) renderConditionPage();
-    else renderCardStats();
+    else renderMoveCard();
   }
   // Four-page indicator above BACK: Profile, Medals, Condition, Battle.
   for (int i = 0; i < 4; i++) {
@@ -6873,7 +7513,7 @@ void renderCard() {
   else if (cardPage == 1) renderCardPersonality();
   else if (cardPage == 2) renderCardDaily();
   else if (cardPage == 3) renderCardBox();
-  else if (cardPage == 4) renderCardStats();
+  else if (cardPage == 4) renderMoveCard();
   else if (cardPage == 5) renderCardMedals();
   else if (cardPage == 6) renderCardProgress();
   else if (cardPage == 7) renderCardExpedition();
@@ -7179,6 +7819,8 @@ void galleryTap(int16_t x, int16_t y) {
   if (y < 46) {  // tocar la cabecera = salir
     galleryOpen = false;
     galleryPmd.unload();
+    if (galleryFromNav) { galleryFromNav = false; navOpen = true; navDirty = true; }
+    else markUiDirty();
     sfxPlay(SFX_TAP);
     return;
   }

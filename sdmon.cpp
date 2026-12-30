@@ -130,7 +130,9 @@ const uint8_t *SdThumbs::get(int16_t dex) const {
 
 bool sdBegin() {
   SD_MMC.setPins(SDMMC_CLK, SDMMC_CMD, SDMMC_DATA);
-  sdReady = SD_MMC.begin("/sdcard", true /* modo 1-bit */, true /* formatea si no monta */);
+  // Never format a player's microSD on a failed mount: it contains sprites and
+  // personal assets. Let the user inspect/reseat the card instead.
+  sdReady = SD_MMC.begin("/sdcard", true /* 1-bit mode */, false /* no format */);
   if (sdReady) {
     Serial.printf("SD montada: %llu MB\n", SD_MMC.cardSize() / (1024ULL * 1024ULL));
     SD_MMC.mkdir("/mons");

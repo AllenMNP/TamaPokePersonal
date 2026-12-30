@@ -1323,7 +1323,8 @@ static void testExpeditionWalkingBonus() {
   uint8_t bytes[Pet::BACKUP_MAX_BYTES];size_t n=p.exportBackup(bytes,sizeof(bytes));
   // Reconstruct the old four-ingredient v3 trailer and verify coins don't
   // become a fifth ingredient when restoring it.
-  const size_t v3Size = n - (INGREDIENT_COUNT - LEGACY_INGREDIENT_COUNT) * sizeof(uint16_t);
+  const size_t v3Size = n - sizeof(int16_t) - MOVE_SLOT_COUNT * sizeof(uint16_t) -
+                        (INGREDIENT_COUNT - LEGACY_INGREDIENT_COUNT) * sizeof(uint16_t);
   std::vector<uint8_t> v3(bytes, bytes + v3Size);
   memcpy(v3.data() + v3Size - 2, bytes + n - 2, 2);
   v3[4] = 3; v3[5] = 0; v3[6] = v3Size & 255; v3[7] = v3Size >> 8;
@@ -1336,7 +1337,8 @@ static void testExpeditionWalkingBonus() {
   EXPECT_EQ(v3Restored.ingredientCounts[egg], p.ingredientCounts[egg]);
   EXPECT_EQ(v3Restored.ingredientCounts[large_leek], 0);
   // Strip the wallet/inventory trailer to construct a v2 snapshot.
-  const size_t v2Size = n - (BERRY_COUNT + INGREDIENT_COUNT + 1) * sizeof(uint16_t);
+  const size_t v2Size = n - sizeof(int16_t) - MOVE_SLOT_COUNT * sizeof(uint16_t) -
+                        (BERRY_COUNT + INGREDIENT_COUNT + 1) * sizeof(uint16_t);
   std::vector<uint8_t> v2(bytes, bytes + v2Size);
   v2[4]=2; v2[5]=0; v2[6]=v2.size()&255; v2[7]=v2.size()>>8;
   memset(v2.data()+8,0,4); uint32_t v2Hash=2166136261UL;
@@ -1359,7 +1361,7 @@ static void testExpeditionWalkingBonus() {
   late.applyWalk(250,1899);late.itemCounts[EXP_ITEM_ENERGY]=EXP_ITEM_MAX;late.energy=95;
   EXPECT_TRUE(late.claimExpedition(1900)!=EXP_ITEM_NONE);EXPECT_EQ(late.energy,100);
   // A newer/unknown backup version is rejected even with a correct checksum.
-  n=p.exportBackup(bytes,sizeof(bytes)); bytes[4]=5; bytes[5]=0;
+  n=p.exportBackup(bytes,sizeof(bytes)); bytes[4]=6; bytes[5]=0;
   memset(bytes+8,0,4); hash=2166136261UL;
   for(size_t i=0;i<n;++i) hash=(hash^bytes[i])*16777619UL;
   memcpy(bytes+8,&hash,4);
@@ -1570,7 +1572,8 @@ static void testShopPurchaseAndBackup() {
   EXPECT_EQ(restored.ingredientCounts[cacao], pet.ingredientCounts[cacao]);
   EXPECT_EQ(restored.ingredientCounts[large_leek], 6);
   // Simulate a v3 backup: four counts, then coins (not a fifth ingredient).
-  const size_t oldSize = n - (INGREDIENT_COUNT - LEGACY_INGREDIENT_COUNT) * sizeof(uint16_t);
+  const size_t oldSize = n - sizeof(int16_t) - MOVE_SLOT_COUNT * sizeof(uint16_t) -
+                         (INGREDIENT_COUNT - LEGACY_INGREDIENT_COUNT) * sizeof(uint16_t);
   std::vector<uint8_t> old(backup, backup + oldSize);
   memcpy(old.data() + oldSize - 2, backup + n - 2, 2);
   old[4] = 3; old[5] = 0; old[6] = oldSize & 255; old[7] = oldSize >> 8;
@@ -1609,6 +1612,49 @@ static void testShopPurchaseAndBackup() {
   EXPECT_EQ(restored.ingredientCounts[apple], pet.ingredientCounts[apple]);
 }
 
+static void testKnownMovesPersistAndLegacyBackup() {
+  Pet pet;
+  pet.begin();
+  pet.chooseStarter(258);
+  pet.eggTap(); pet.eggTap(); pet.eggTap();
+  uint16_t initial[MOVE_SLOT_COUNT] = {33, 45, 0, 0};
+  EXPECT_TRUE(pet.setKnownMoves(initial));
+  EXPECT_TRUE(!pet.replaceKnownMove(4, 98));
+  EXPECT_TRUE(!pet.replaceKnownMove(0, 45));
+  EXPECT_TRUE(!pet.replaceKnownMove(2, 45));
+  EXPECT_TRUE(pet.replaceKnownMove(0, 98));
+  EXPECT_TRUE(pet.replaceKnownMove(2, 99)); // empty slot can be equipped
+  EXPECT_EQ(pet.knownMoves[0], 98);
+  pet.begin();
+  EXPECT_EQ(pet.knownMovesSpecies, 258);
+  EXPECT_EQ(pet.knownMoves[0], 98);
+  uint8_t bytes[Pet::BACKUP_MAX_BYTES] = {};
+  size_t length = pet.exportBackup(bytes, sizeof(bytes));
+  EXPECT_TRUE(length > 10);
+  Pet restored;
+  EXPECT_TRUE(restored.importBackup(bytes, length));
+  EXPECT_EQ(restored.knownMovesSpecies, 258);
+  EXPECT_EQ(restored.knownMoves[0], 98);
+  restored.begin();
+  EXPECT_EQ(restored.knownMoves[1], 45);
+  // The exact v4 prefix is valid and must start without equipped moves.
+  std::vector<uint8_t> v4(bytes, bytes + length - 10);
+  v4[4] = 4; v4[5] = 0;
+  v4[6] = v4.size() & 255; v4[7] = v4.size() >> 8;
+  memset(v4.data() + 8, 0, 4);
+  uint32_t hash = 2166136261UL;
+  for (uint8_t byte : v4) hash = (hash ^ byte) * 16777619UL;
+  memcpy(v4.data() + 8, &hash, 4);
+  Pet old;
+  EXPECT_TRUE(old.importBackup(v4.data(), v4.size()));
+  EXPECT_EQ(old.speciesId, 258);
+  EXPECT_EQ(old.knownMoves[0], 0);
+  old.newEgg();
+  old.begin();
+  EXPECT_EQ(old.knownMovesSpecies, -1);
+  EXPECT_EQ(old.knownMoves[0], 0);
+}
+
 static void testGatherBerryCountsAndLegacyRestore() {
   Pet pet;
   const uint8_t choices[3] = {oran, pecha, cheri};
@@ -1639,6 +1685,7 @@ int main() {
   testContestConditionPreviewAndReset();
   testDaycarePaymentAndCare();
   testShopPurchaseAndBackup();
+  testKnownMovesPersistAndLegacyBackup();
   testGatherBerryCountsAndLegacyRestore();
   testExpeditionWalkingBonus();
   testEggHatchesChosenStarter();

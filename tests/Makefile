@@ -6,10 +6,11 @@ BATTLE_TEST_OBJS = build/battle_tests.o build/battle.o
 
 .PHONY: test web-test clean
 
-test: build/pet_tests build/battle_tests build/guess_tests build/rps_tests build/rps_sprite_tests build/recall_tests build/gather_tests build/inventory_list_tests build/daycare_visit_tests build/daycare_spacing_tests build/rest_standby_tests build/condition_chart_tests build/berry_flavors_tests build/cook_recipes_tests build/cook_grid_tests build/shop_selection_tests web-test
+test: build/pet_tests build/battle_tests build/guess_tests build/rps_tests build/rps_sprite_tests build/recall_tests build/gather_tests build/inventory_list_tests build/daycare_visit_tests build/daycare_spacing_tests build/rest_standby_tests build/condition_chart_tests build/berry_flavors_tests build/cook_recipes_tests build/cook_grid_tests build/shop_selection_tests build/contest_layout_tests build/move_catalog_tests build/move_card_tests build/contest_round_tests build/contest_effect_tests web-test
 	python3 pmd_walk_tests.py
 	python3 daycare_sprite_tests.py
 	python3 misc_transfer_tests.py
+	python3 contest_moves_data_tests.py
 	./build/pet_tests
 	./build/battle_tests
 	./build/guess_tests
@@ -26,6 +27,11 @@ test: build/pet_tests build/battle_tests build/guess_tests build/rps_tests build
 	./build/cook_recipes_tests
 	./build/cook_grid_tests
 	./build/shop_selection_tests
+	./build/contest_layout_tests
+	./build/move_catalog_tests
+	./build/move_card_tests
+	./build/contest_round_tests
+	./build/contest_effect_tests
 
 web-test:
 	node web_serial_tests.mjs
@@ -101,6 +107,21 @@ build/cook_grid_tests: cook_grid_tests.cpp ../cook_grid.h ../cook_recipes.h | bu
 
 build/shop_selection_tests: shop_selection_tests.cpp ../shop_selection.h ../ingredient_catalog.h | build
 	$(CXX) $(CXXFLAGS) shop_selection_tests.cpp -o $@
+
+build/contest_layout_tests: contest_layout_tests.cpp ../contest_layout.h | build
+	$(CXX) $(CXXFLAGS) contest_layout_tests.cpp -o $@
+
+build/move_catalog_tests: move_catalog_tests.cpp ../move_catalog.h ../tools/sdcard/contest-moves-dp-v2.bin | build
+	$(CXX) $(CXXFLAGS) move_catalog_tests.cpp -o $@
+
+build/move_card_tests: move_card_tests.cpp ../move_card.h | build
+	$(CXX) $(CXXFLAGS) move_card_tests.cpp -o $@
+
+build/contest_round_tests: contest_round_tests.cpp ../contest_round.h ../move_catalog.h ../tools/sdcard/contest-moves-dp-v2.bin | build
+	$(CXX) $(CXXFLAGS) contest_round_tests.cpp -o $@
+
+build/contest_effect_tests: contest_effect_tests.cpp ../contest_round.h ../move_catalog.h | build
+	$(CXX) $(CXXFLAGS) contest_effect_tests.cpp -o $@
 
 clean:
 	rm -rf build

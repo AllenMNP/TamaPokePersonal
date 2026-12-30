@@ -17,6 +17,9 @@ tools/demo_compare.js
 ._*
 tools/pmd_cache/
 tools/cook_cache/
+tools/pokeapi_cache/
+# Small, regenerable lookup samples; only the complete SD dataset is kept.
+tools/sdcard/contest-moves-dp-preview.json
 # Third-party cooking artwork: local SD transfer only, never publish.
 tools/sdcard/cook-*.rgb565
 tools/sdcard/sleep-*.rgb565

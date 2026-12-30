@@ -71,6 +71,103 @@ The PNGs and packed images are kept in the local repository as requested; game
 art still belongs to its respective owners. Check redistribution rights before
 making this repository public. `arduino-cli upload` does not copy SD assets.
 
+## Contest layout prototype (local test only)
+
+Contest is drawn directly by the firmware; it requires **no SD image**. On
+entry, choose Cool, Beauty, Cute, Smart or Tough; each new contest temporarily
+begins with all three judge voltages at 3/5 for hardware testing. The screen shows judge cards J1/J2/J3 with
+independent five-pip voltage meters instead of the older audience meter. The four move cards now show the current partner's equipped moves from the
+Moves card, using the SD catalog for names, categories and Super Contest effect
+text. Empty slots remain blank; a missing SD catalog shows placeholders rather
+than made-up moves. Tapping an equipped move opens its category/effect modal
+with a red X (cancel) and judge choices 1/2/3. Selecting a judge starts a round. The partner uses an equipped move; Mawile
+and Metagross use their first four level-up moves regardless of level and
+choose a judge randomly. Before each round, performers are ordered by their
+current totals: lowest first, highest last; ties retain player, Mawile,
+Metagross order. This applies to the log and the sequential Voltage changes.
+A category-matching move raises its judge's Voltage by one (up to 5); an
+incompatible category lowers it by one (down to 0), while adjacent categories
+are neutral. Only the performer who fills the fifth pip receives a separate
++5-heart reward; the meter immediately resets to 0 before the next Pokémon
+performs. The log shows a separate rise-to-5 card, then the +5 award card, then a
+separate reset-to-0 card before the next Pokémon performs. Each Voltage increase, decrease or fifth-pip reset now appears as its own
+full-size log card, including changes caused by bots or moves that affect
+multiple judges. The
+small Voltage annotation inside appeal cards and the small bonus legend above
+the log have been removed.
+This prototype treats all judges equally, with no +8 head-judge distinction.
+The TPM2 move-effect IDs drive the 21 non-basic Diamond/Pearl effects. Effects
+1/2/14 alter the next round's order; ties remain stable when no effect applies.
+Effects 13/19 protect only the chosen judge from later performers in that
+round (including other move effects); effect 7 allows repeating its move next
+round. Effect 11 doubles the user's next move appeal, while effect 15 doubles
+its round-three move appeal—neither doubles judge awards. Effect 23 grants +3
+only for a unique lowest *round* score before its own +3; ties get nothing.
+Effects 8/12/16/21 follow the agreed pip and performance-position formulas.
+An effect card is shown **only when a non-basic move effect activates**. It is
+headed with the Pokémon and move name on full-size lines, followed by the
+full-size effect description in the normal ink color. Failed conditions
+(including next-round effects used in the final round) produce no extra card.
+The effect's appeal is already included in the move's gain, so revealing its
+card does not award it again. These rules are still local-test gameplay and need hardware balance
+checks.
+
+A judge also gives +3 hearts to a solo visitor, +2 each to a pair, and +0 if
+all three visit the same judge (the existing prototype attendance rule).
+Each fifth-pip +5 event appears **immediately after** the performance that
+fills that judge's meter, before a later Pokémon can use the same judge.
+Attendance awards still appear after all three performances: solo awards first,
+then pair awards. Award cards are shorter than appeal cards and fit one or two
+recipient lines. A zero-bonus all-same round has no attendance-award event.
+The vertical log shows one larger event per tap. NEXT reveals the next event;
+the log can be scrolled when multiple events are visible. Each card shows the
+move, +N heart and a separate Total: N heart line. After all three events,
+NEXT ROUND advances; after three rounds a ranked results screen shows totals
+and HOME returns to the main screen. Appeal totals
+are session-only and reset when Contest is opened again; no save changes occur.
+Taps elsewhere inside the move modal do nothing; outside the move cards before
+starting a round returns to navigation. The descriptions now
+match the sourced Diamond/Pearl Super Contest effects rather than the older
+Emerald examples. The original supplied screenshot is retained in
+`tools/assets/contest-preview.png` as a design reference only. The old
+`contest-preview.rgb565` on the microSD is no longer read.
+
+## Diamond/Pearl Contest move data (local SD data)
+
+`tools/sdcard/contest-moves-dp.json` is generated from PokéAPI `pokemon/1`–
+`pokemon/386`, each referenced `move`, and `super-contest-effect`. It stores 386
+per-Pokémon Diamond/Pearl learnsets and a shared move table (English name, type,
+Contest category, Super Contest appeal and English effect). Learnset entries
+retain their original `method`: level-up uses its real level, `machine` (TM/HM)
+uses **temporary level 100**, while egg, tutor and special egg methods have
+`null` level. This is a prototype availability rule, not Diamond/Pearl's real
+TM/HM acquisition level. Data is in normal JSON for review; no battle metadata
+is copied.
+
+```bash
+python3 tools/make_contest_moves.py  # generate full data; caches API replies locally
+python3 tools/pack_contest_moves.py  # generate indexed binary from the JSON
+.venv/bin/python tools/send_contest_moves.py --port /dev/cu.usbmodem2101  # sends both files
+# Optional isolated sample (does not overwrite the full dataset):
+python3 tools/make_contest_moves.py --dex 258 303 376
+```
+
+The complete file is about 1 MB and below the firmware's 4 MB `PUT` limit.
+The Moves card in the swipeable Profile pages reads the indexed ~127 KB
+`contest-moves-dp-v2.bin` (TPM2) from SD; JSON is the human-readable source
+and is also copied to SD, but firmware does not parse it directly. The previous
+`contest-moves-dp.bin` (TPMV) remains untouched on SD for older test firmware.
+The TPM2 catalog adds a numeric Super Contest effect ID to each move. The card
+loads one partner's eligible level-up moves and level-100 TM/HM entries, never
+the whole JSON into RAM. Four equipped IDs are stored in a separate NVS key and included
+in version-5 USB backups. The scrollable list shows large level labels; the
+2×2 equipped-move grid below spans the same width. Tapping an equipped move
+without a pending selection shows its effect with BACK only. Selecting an
+available move, then tapping an equipped slot, opens a separate replacement
+confirmation. The Contest page uses the partner's equipped moves and their
+sourced names, Contest categories, appeal values, effect IDs and descriptions
+from the same catalog. Bot moves come from their Diamond/Pearl level-up lists.
+
 ## Cook recipe icons (local preview)
 
 Forty dish images come from [Bulbapedia's Pokémon Sleep cooking
